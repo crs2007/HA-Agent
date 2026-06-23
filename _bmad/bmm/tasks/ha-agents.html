@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HA Agent Console</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0f1117;
+    --surface: #1a1d27;
+    --surface2: #22263a;
+    --border: #2e3350;
+    --text: #e2e8f0;
+    --text-muted: #8892a4;
+    --accent: #6366f1;
+    --accent-hover: #818cf8;
+
+    --critical: #ef4444; --critical-bg: rgba(239,68,68,0.12);
+    --high: #f97316;     --high-bg: rgba(249,115,22,0.12);
+    --medium: #eab308;   --medium-bg: rgba(234,179,8,0.12);
+    --low: #3b82f6;      --low-bg: rgba(59,130,246,0.12);
+
+    --open: #64748b;       --open-bg: rgba(100,116,139,0.15);
+    --inprogress: #6366f1; --inprogress-bg: rgba(99,102,241,0.15);
+    --planned: #a78bfa;    --planned-bg: rgba(167,139,250,0.15);
+    --done: #22c55e;       --done-bg: rgba(34,197,94,0.15);
+    --dismissed: #475569;  --dismissed-bg: rgba(71,85,105,0.12);
+    --ignored: #6b7280;    --ignored-bg: rgba(107,114,128,0.12);
+    --archived: #9333ea;   --archived-bg: rgba(147,51,234,0.12);
+
+    --ok: #22c55e; --warn: #eab308; --crit: #ef4444;
+  }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    font-size: 14px;
+  }
+
+  /* ── Header ── */
+  .header {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 16px 24px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    position: sticky;
+    top: 0;
+    z-index: 100;
+  }
+  .header h1 {
+    font-size: 18px; font-weight: 700; color: var(--text);
+    display: flex; align-items: center; gap: 8px; flex-shrink: 0;
+  }
+  .header h1 span { font-size: 20px; }
+  .nav-links { display: flex; gap: 8px; }
+  .nav-link {
+    color: var(--text-muted); text-decoration: none; font-weight: 600;
+    font-size: 13px; border: 1px solid var(--border); padding: 6px 12px;
+    border-radius: 6px; white-space: nowrap; transition: color .15s, border-color .15s;
+  }
+  .nav-link:hover { color: var(--text); border-color: var(--accent); }
+  .nav-link.active { color: #fff; background: var(--accent); border-color: var(--accent); }
+  .spacer { flex: 1; }
+  .refresh-note { font-size: 12px; color: var(--text-muted); }
+
+  /* ── Health strip ── */
+  .health {
+    display: flex; gap: 10px; flex-wrap: wrap;
+    padding: 14px 24px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .metric {
+    background: var(--surface2); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 16px; min-width: 120px;
+  }
+  .metric .label { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: .4px; }
+  .metric .value { font-size: 22px; font-weight: 700; margin-top: 2px; }
+  .metric.ok   .value { color: var(--ok); }
+  .metric.warn .value { color: var(--warn); }
+  .metric.crit .value { color: var(--crit); }
+
+  /* ── Sections ── */
+  section { padding: 18px 24px; }
+  .section-title {
+    font-size: 13px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: .5px; color: var(--text-muted); margin-bottom: 12px;
+    display: flex; align-items: center; gap: 8px;
+  }
+
+  /* ── Roster cards ── */
+  .roster { display: flex; gap: 12px; flex-wrap: wrap; }
+  .agent-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px 16px; width: 230px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .agent-card .top { display: flex; align-items: center; gap: 10px; }
+  .agent-card .icon { font-size: 24px; }
+  .agent-card .name { font-weight: 700; font-size: 15px; }
+  .agent-card .id { font-size: 11px; color: var(--text-muted); font-family: 'Consolas','Monaco',monospace; }
+  .agent-card .role { font-size: 12px; color: var(--text-muted); min-height: 32px; }
+  .agent-card .meta { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 2px; }
+  .badge {
+    font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 12px;
+    border: 1px solid var(--border); white-space: nowrap;
+  }
+  .badge.model-opus   { color: var(--archived); border-color: var(--archived); background: var(--archived-bg); }
+  .badge.model-sonnet { color: var(--accent);   border-color: var(--accent);   background: var(--inprogress-bg); }
+  .badge.workload     { color: var(--text); background: var(--surface2); }
+  .badge.workload.busy { color: var(--inprogress); border-color: var(--inprogress); background: var(--inprogress-bg); }
+
+  /* ── Handoff lanes ── */
+  .lanes { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 8px; }
+  .lane {
+    flex: 0 0 240px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; display: flex; flex-direction: column; max-height: 62vh;
+  }
+  .lane-head {
+    padding: 10px 12px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 8px; position: sticky; top: 0;
+    background: var(--surface); border-radius: 10px 10px 0 0;
+  }
+  .lane-head .icon { font-size: 16px; }
+  .lane-head .name { font-weight: 700; font-size: 13px; flex: 1; }
+  .lane-head .count {
+    font-size: 12px; font-weight: 700; color: var(--text-muted);
+    background: var(--surface2); border-radius: 10px; padding: 1px 8px;
+  }
+  .lane-body { padding: 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .lane-empty { color: var(--text-muted); font-size: 12px; text-align: center; padding: 16px 4px; }
+
+  .task-card {
+    background: var(--surface2); border: 1px solid var(--border);
+    border-left-width: 3px; border-radius: 7px; padding: 9px 10px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .task-card.sev-critical { border-left-color: var(--critical); }
+  .task-card.sev-high     { border-left-color: var(--high); }
+  .task-card.sev-medium   { border-left-color: var(--medium); }
+  .task-card.sev-low      { border-left-color: var(--low); }
+  .task-card .tc-top { display: flex; gap: 6px; align-items: baseline; }
+  .task-card .tc-id { font-size: 11px; font-family: 'Consolas','Monaco',monospace; color: var(--text-muted); }
+  .task-card .tc-title { font-size: 13px; font-weight: 600; line-height: 1.3; }
+  .task-card .tc-tags { display: flex; gap: 5px; flex-wrap: wrap; }
+  .pill {
+    font-size: 10px; font-weight: 700; padding: 1px 7px; border-radius: 10px;
+    text-transform: capitalize; white-space: nowrap;
+  }
+  .pill.s-open        { color: var(--open);       background: var(--open-bg); }
+  .pill.s-in-progress { color: var(--inprogress); background: var(--inprogress-bg); }
+  .pill.s-planned     { color: var(--planned);    background: var(--planned-bg); }
+  .pill.s-done        { color: var(--done);       background: var(--done-bg); }
+  .pill.s-dismissed   { color: var(--dismissed);  background: var(--dismissed-bg); }
+  .pill.s-ignored     { color: var(--ignored);    background: var(--ignored-bg); }
+  .pill.s-archived    { color: var(--archived);   background: var(--archived-bg); }
+  .pill.handoff       { color: var(--medium); background: var(--medium-bg); border: 1px solid var(--medium); }
+  .pill.solution      { color: var(--done);   background: var(--done-bg);   border: 1px solid var(--done); }
+
+  /* ── Scheduled runs ── */
+  .runs { display: flex; flex-direction: column; gap: 6px; }
+  .run-row {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 7px;
+    padding: 8px 12px; display: flex; align-items: center; gap: 12px; font-size: 13px;
+  }
+  .run-row .rname { font-family: 'Consolas','Monaco',monospace; color: var(--text); flex: 1; }
+  .run-row .rmeta { color: var(--text-muted); font-size: 12px; }
+  .muted { color: var(--text-muted); font-size: 13px; }
+
+  .toolbar {
+    padding: 12px 24px; display: flex; gap: 12px; align-items: center;
+    background: var(--surface); border-bottom: 1px solid var(--border);
+  }
+  .check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-muted); cursor: pointer; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--text-muted); }
+  .legend .pill { cursor: default; }
+
+  .error-banner {
+    margin: 16px 24px; padding: 12px 16px; border-radius: 8px;
+    background: var(--critical-bg); border: 1px solid var(--critical); color: var(--critical);
+    font-size: 13px;
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<div class="header">
+  <h1><span>🤖</span> HA Agent Console</h1>
+  <div class="nav-links">
+    <a class="nav-link" href="/">📋 Board</a>
+    <a class="nav-link active" href="/agents">🤖 Agents</a>
+  </div>
+  <div class="spacer"></div>
+  <div class="refresh-note" id="refresh-note">—</div>
+</div>
+
+<!-- Toolbar -->
+<div class="toolbar">
+  <label class="check"><input type="checkbox" id="show-done"> Show done / closed tasks</label>
+  <div class="spacer"></div>
+  <div class="legend">
+    <span class="pill handoff">📝 awaiting review</span>
+    <span class="pill solution">✅ solution attached</span>
+  </div>
+</div>
+
+<div class="error-banner hidden" id="error-banner"></div>
+
+<!-- Health strip -->
+<div class="health" id="health"></div>
+
+<!-- Roster -->
+<section>
+  <div class="section-title">🧩 Agent Roster</div>
+  <div class="roster" id="roster"></div>
+</section>
+
+<!-- Handoff lanes -->
+<section>
+  <div class="section-title">🔀 Pipeline &amp; Handoffs <span class="muted">— tasks grouped by assigned agent</span></div>
+  <div class="lanes" id="lanes"></div>
+</section>
+
+<!-- Scheduled triggers -->
+<section>
+  <div class="section-title">⏰ Scheduled Triggers <span class="muted">— Reviver health sweep</span></div>
+  <div class="runs" id="runs"></div>
+</section>
+
+<script>
+  const TERMINAL = new Set(['done', 'dismissed', 'ignored', 'archived']);
+  let ROSTER = [];
+
+  function el(tag, cls, html) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (html != null) e.innerHTML = html;
+    return e;
+  }
+  function esc(s) {
+    return String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  }
+  function showError(msg) {
+    const b = document.getElementById('error-banner');
+    b.textContent = '⚠ ' + msg;
+    b.classList.remove('hidden');
+  }
+  function clearError() { document.getElementById('error-banner').classList.add('hidden'); }
+
+  async function load() {
+    try {
+      const [agents, pipeline, runs] = await Promise.all([
+        fetch('/api/agents').then(r => r.json()),
+        fetch('/api/pipeline').then(r => r.json()),
+        fetch('/api/scheduled/runs').then(r => r.json()).catch(() => []),
+      ]);
+      clearError();
+      ROSTER = Array.isArray(agents) ? agents : [];
+      renderHealth(pipeline.stats || {}, pipeline.tasks || []);
+      renderRoster(ROSTER, pipeline.tasks || []);
+      renderLanes(ROSTER, pipeline.tasks || []);
+      renderRuns(runs || []);
+      document.getElementById('refresh-note').textContent =
+        'Updated ' + new Date().toLocaleTimeString();
+    } catch (e) {
+      showError('Could not load pipeline data: ' + e.message);
+    }
+  }
+
+  function activeTasksFor(tasks, agentName) {
+    return tasks.filter(t => t.agent === agentName && !TERMINAL.has(t.status));
+  }
+
+  function renderHealth(stats, tasks) {
+    const wrap = document.getElementById('health');
+    wrap.innerHTML = '';
+    const byStatus = stats.by_status || {};
+    const done = byStatus.done || 0;
+    const total = stats.total || 0;
+    const throughput = total ? Math.round((done / total) * 100) : 0;
+
+    // Thresholds from task-management.md §5
+    const critTier = stats.critical_open >= 3 ? 'crit' : stats.critical_open >= 1 ? 'warn' : 'ok';
+    const activeTier = stats.active > 40 ? 'crit' : stats.active >= 20 ? 'warn' : 'ok';
+    const unTier = stats.unassigned > 5 ? 'crit' : stats.unassigned >= 1 ? 'warn' : 'ok';
+    const thrTier = throughput < 40 ? 'crit' : throughput < 60 ? 'warn' : 'ok';
+
+    const metrics = [
+      { label: 'Critical Open', value: stats.critical_open ?? 0, tier: critTier },
+      { label: 'Active Tasks', value: stats.active ?? 0, tier: activeTier },
+      { label: 'Unassigned', value: stats.unassigned ?? 0, tier: unTier },
+      { label: 'Throughput', value: throughput + '%', tier: thrTier },
+      { label: 'Total', value: total, tier: 'ok' },
+    ];
+    for (const m of metrics) {
+      wrap.appendChild(el('div', 'metric ' + m.tier,
+        '<div class="label">' + m.label + '</div><div class="value">' + m.value + '</div>'));
+    }
+  }
+
+  function renderRoster(roster, tasks) {
+    const wrap = document.getElementById('roster');
+    wrap.innerHTML = '';
+    for (const a of roster) {
+      const load = activeTasksFor(tasks, a.name).length;
+      const card = el('div', 'agent-card');
+      card.innerHTML =
+        '<div class="top"><span class="icon">' + (a.icon || '🤖') + '</span>' +
+        '<div><div class="name">' + esc(a.displayName) + '</div>' +
+        '<div class="id">' + esc(a.name) + '</div></div></div>' +
+        '<div class="role">' + esc(a.role || a.title || '') + '</div>' +
+        '<div class="meta">' +
+          '<span class="badge model-' + esc(a.model) + '">' + esc(a.model) + '</span>' +
+          '<span class="badge workload' + (load ? ' busy' : '') + '">' + load + ' active</span>' +
+        '</div>';
+      wrap.appendChild(card);
+    }
+  }
+
+  function statusPill(status) {
+    return '<span class="pill s-' + esc(status) + '">' + esc(status) + '</span>';
+  }
+
+  function taskCard(t) {
+    const card = el('div', 'task-card sev-' + esc(t.severity));
+    let tags = statusPill(t.status);
+    if (t.plan_review_type) tags += '<span class="pill handoff">📝 review</span>';
+    if (t.solution_status)  tags += '<span class="pill solution">✅ ' + esc(t.solution_status) + '</span>';
+    card.innerHTML =
+      '<div class="tc-top"><span class="tc-id">' + esc(t.id) + '</span></div>' +
+      '<div class="tc-title">' + esc(t.title) + '</div>' +
+      '<div class="tc-tags">' + tags + '</div>';
+    return card;
+  }
+
+  function renderLanes(roster, tasks) {
+    const wrap = document.getElementById('lanes');
+    wrap.innerHTML = '';
+    const showDone = document.getElementById('show-done').checked;
+
+    // Columns: Unassigned first, then each rostered agent.
+    const cols = [{ name: 'unassigned', displayName: 'Unassigned', icon: '📥' }, ...roster];
+
+    for (const col of cols) {
+      let colTasks = tasks.filter(t => t.agent === col.name);
+      if (!showDone) colTasks = colTasks.filter(t => !TERMINAL.has(t.status));
+      // Sort by severity then status for a sensible reading order.
+      const sevRank = { critical: 0, high: 1, medium: 2, low: 3 };
+      colTasks.sort((a, b) => (sevRank[a.severity] ?? 9) - (sevRank[b.severity] ?? 9));
+
+      const lane = el('div', 'lane');
+      const head = el('div', 'lane-head',
+        '<span class="icon">' + (col.icon || '🤖') + '</span>' +
+        '<span class="name">' + esc(col.displayName) + '</span>' +
+        '<span class="count">' + colTasks.length + '</span>');
+      lane.appendChild(head);
+      const body = el('div', 'lane-body');
+      if (colTasks.length === 0) {
+        body.appendChild(el('div', 'lane-empty', 'No tasks'));
+      } else {
+        for (const t of colTasks) body.appendChild(taskCard(t));
+      }
+      lane.appendChild(body);
+      wrap.appendChild(lane);
+    }
+  }
+
+  function renderRuns(runs) {
+    const wrap = document.getElementById('runs');
+    wrap.innerHTML = '';
+    if (!runs.length) {
+      wrap.appendChild(el('div', 'muted',
+        'No scheduled-run logs found. The Reviver health sweep writes to ' +
+        'tools/scheduled/logs/ on the Windows host (not visible inside the container).'));
+      return;
+    }
+    for (const r of runs) {
+      const when = r.mtime ? new Date(r.mtime).toLocaleString() : '';
+      const kb = r.size != null ? (r.size / 1024).toFixed(1) + ' KB' : '';
+      wrap.appendChild(el('div', 'run-row',
+        '<span class="rname">' + esc(r.name) + '</span>' +
+        '<span class="rmeta">' + esc(when) + '</span>' +
+        '<span class="rmeta">' + esc(kb) + '</span>'));
+    }
+  }
+
+  document.getElementById('show-done').addEventListener('change', load);
+  load();
+  setInterval(load, 15000);  // auto-refresh every 15s
+</script>
+</body>
+</html>

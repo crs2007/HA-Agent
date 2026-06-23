@@ -5,10 +5,12 @@ WORKDIR /app
 # builds that the full package.json would pull in.
 RUN npm install --no-save express@^5 mssql@^11
 
-# Code + the board HTML, preserving the paths task-server.js expects
-# (__dirname/../_bmad/bmm/tasks/ha-tasks.html).
-COPY tools/task-server.js          /app/tools/task-server.js
-COPY _bmad/bmm/tasks/ha-tasks.html /app/_bmad/bmm/tasks/ha-tasks.html
+# Code + the board/console HTML + agent roster, preserving the paths
+# task-server.js expects (__dirname/../_bmad/bmm/...).
+COPY tools/task-server.js           /app/tools/task-server.js
+COPY _bmad/bmm/tasks/ha-tasks.html  /app/_bmad/bmm/tasks/ha-tasks.html
+COPY _bmad/bmm/tasks/ha-agents.html /app/_bmad/bmm/tasks/ha-agents.html
+COPY _bmad/bmm/config.yaml          /app/_bmad/bmm/config.yaml
 
 EXPOSE 3001
 

@@ -12,6 +12,7 @@
 
 const express = require('express');
 const path    = require('path');
+const fs      = require('fs');
 
 // Pick the DB driver by environment:
 //   - TCP (tedious) when MSSQL_SERVER is set — required for the Linux container,
@@ -25,6 +26,51 @@ const sql     = USE_TCP ? require('mssql') : require('mssql/msnodesqlv8');
 
 const PORT     = process.env.PORT || 3001;
 const HTML_FILE = path.join(__dirname, '..', '_bmad', 'bmm', 'tasks', 'ha-tasks.html');
+
+// ── Agent Console (read-only observability page) assets ─────────────────────
+const AGENTS_HTML    = path.join(__dirname, '..', '_bmad', 'bmm', 'tasks', 'ha-agents.html');
+const CONFIG_FILE    = path.join(__dirname, '..', '_bmad', 'bmm', 'config.yaml');
+const SCHEDULED_LOGS = path.join(__dirname, 'scheduled', 'logs');
+
+// Static per-agent presentation (icon + one-line role). Merged with the
+// model/displayName/title parsed from config.yaml's custom_agents block so
+// config.yaml stays the single source of truth for roster membership.
+const AGENT_META = {
+  'ha-dashboard-designer': { icon: '🎨', role: 'Designs & maintains Lovelace dashboards' },
+  'ha-developer':          { icon: '⚙️', role: 'Builds automations, scripts, fixes bugs' },
+  'ha-reviver':            { icon: '🔍', role: 'Runs Watchman reports, health monitoring' },
+  'ha-reviewer':           { icon: '✅', role: 'Reviews PRs, validates config changes' },
+  'ha-task-manager':       { icon: '📋', role: 'Triages & routes the task queue' },
+};
+
+// Minimal parser for the fixed `custom_agents:` list in config.yaml — avoids
+// pulling a YAML dependency into the slim Alpine image. Falls back to AGENT_META
+// keys if config.yaml is unreadable (e.g. not copied into the container).
+function parseAgentRoster() {
+  let agents = [];
+  try {
+    const lines = fs.readFileSync(CONFIG_FILE, 'utf8').split(/\r?\n/);
+    let inBlock = false, cur = null;
+    for (const line of lines) {
+      if (/^custom_agents:\s*$/.test(line)) { inBlock = true; continue; }
+      if (!inBlock) continue;
+      if (/^\S/.test(line)) break;                       // dedent → block ended
+      const item = line.match(/^\s*-\s*name:\s*(.+?)\s*$/);
+      if (item) { cur = { name: item[1].trim() }; agents.push(cur); continue; }
+      const kv = line.match(/^\s+([a-zA-Z_]+):\s*(.+?)\s*$/);
+      if (kv && cur) cur[kv[1]] = kv[2].replace(/^["']|["']$/g, '');
+    }
+  } catch { /* fall through to AGENT_META fallback below */ }
+  if (agents.length === 0) agents = Object.keys(AGENT_META).map(name => ({ name }));
+  return agents.map(a => ({
+    name:        a.name,
+    displayName: a.displayName || a.name,
+    title:       a.title || '',
+    model:       a.model || 'unassigned',
+    icon:        (AGENT_META[a.name] || {}).icon || '🤖',
+    role:        (AGENT_META[a.name] || {}).role || '',
+  }));
+}
 
 // ── String → FK ID maps (mirror dbo._Severity / dbo._Status seed data) ──────
 const SEVERITY_ID = { low: 1, medium: 2, high: 3, critical: 4 };
@@ -154,6 +200,66 @@ app.use((req, res, next) => {
 
 // Serve the task board HTML UI (unchanged)
 app.get('/', (req, res) => res.sendFile(HTML_FILE));
+
+// ============================================================================
+// Agent Console — read-only observability page + its data endpoints.
+// These namespaces (/agents, /api/agents, /api/pipeline, /api/scheduled) do not
+// collide with the /api/tasks/:id wildcard, so ordering here is not sensitive.
+// ============================================================================
+
+// Serve the agent console HTML UI
+app.get('/agents', (req, res) => res.sendFile(AGENTS_HTML));
+
+// GET /api/agents — the agent roster (config.yaml + static icons/roles)
+app.get('/api/agents', (req, res) => {
+  try {
+    res.json(parseAgentRoster());
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// GET /api/pipeline — pipeline snapshot: aggregate stats + every task, so the
+// console can lay out per-agent handoff lanes and the health strip in one call.
+app.get('/api/pipeline', async (req, res) => {
+  try {
+    const db        = await getPool();
+    const statsRes  = await db.request().execute('dbo.usp_Task_GetStats');
+    const tasksRes  = await db.request()
+      .input('status_id',   sql.SmallInt,      null)
+      .input('agent',       sql.NVarChar(60),  null)
+      .input('severity_id', sql.SmallInt,      null)
+      .input('category',    sql.NVarChar(50),  null)
+      .input('q',           sql.NVarChar(200), null)
+      .execute('dbo.usp_Task_GetAll');
+    res.json({
+      stats: buildStats(statsRes.recordsets),
+      tasks: tasksRes.recordset.map(rowToTask),
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// GET /api/scheduled/runs — recent scheduled-trigger logs (Reviver health sweep).
+// Logs live on the Windows host (tools/scheduled/logs/, gitignored); inside the
+// container the directory is absent, so this degrades gracefully to an empty list.
+app.get('/api/scheduled/runs', (req, res) => {
+  try {
+    if (!fs.existsSync(SCHEDULED_LOGS)) return res.json([]);
+    const runs = fs.readdirSync(SCHEDULED_LOGS)
+      .filter(f => /\.(log|txt)$/i.test(f))
+      .map(f => {
+        const st = fs.statSync(path.join(SCHEDULED_LOGS, f));
+        return { name: f, size: st.size, mtime: st.mtime };
+      })
+      .sort((a, b) => new Date(b.mtime) - new Date(a.mtime))
+      .slice(0, 10);
+    res.json(runs);
+  } catch {
+    res.json([]);
+  }
+});
 
 // ============================================================================
 // GET /api/tasks/stats
