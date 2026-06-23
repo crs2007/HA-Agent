@@ -256,9 +256,12 @@
         <div class="field"><label>Agent</label><select id="r-agent"></select></div>
         <div class="field"><label>Provider</label><select id="r-provider"></select></div>
         <div class="field"><label>Model</label><select id="r-model"></select></div>
+        <div class="field"><label>Conversation</label><select id="r-conversation"></select></div>
+        <div class="field"><label>&nbsp;</label><button class="btn btn-ghost" id="r-new">+ New chat</button></div>
       </div>
       <textarea id="r-prompt" placeholder="Ask the agent to do something (read-only by default)…"></textarea>
       <div class="run-row2">
+        <label class="check" title="Persist this conversation in the DB and replay it to the model each turn so it can reference earlier turns."><input type="checkbox" id="r-memory" checked> 🧠 Memory</label>
         <label class="check"><input type="checkbox" id="r-write"> Allow write tools</label>
         <span class="write-warn hidden" id="r-write-warn">⚠ Write mode — HA config changes still route through draft PRs.</span>
         <div class="spacer"></div>
@@ -453,6 +456,14 @@
   const ORCH_BASE = location.protocol + '//' + location.hostname + ':3002';
   let PROVIDERS = {};
   let es = null;
+  let MEMORY_OK = false;
+  let currentConversation = localStorage.getItem('ha-agent-conversation') || null;
+
+  function setConversation(id) {
+    currentConversation = id || null;
+    if (id) localStorage.setItem('ha-agent-conversation', id);
+    else localStorage.removeItem('ha-agent-conversation');
+  }
 
   async function initRunPanel() {
     const offline = document.getElementById('orch-offline');
@@ -474,13 +485,49 @@
       const entries = Object.entries(provs);
       pSel.innerHTML = entries.map(([k, v]) =>
         `<option value="${k}"${v.configured ? '' : ' disabled'}>${k}${v.configured ? '' : ' (not configured)'}</option>`).join('');
-      const firstOk = entries.find(([, v]) => v.configured);
-      pSel.value = firstOk ? firstOk[0] : entries[0][0];
+      // Default to Ollama when it's configured, else the first configured provider.
+      const preferred = provs.ollama && provs.ollama.configured ? 'ollama'
+        : (entries.find(([, v]) => v.configured) || entries[0])[0];
+      pSel.value = preferred;
       populateModels();
       pSel.addEventListener('change', populateModels);
+
+      // Memory availability + conversation list
+      const health = await fetch(ORCH_BASE + '/api/health').then(r => r.json()).catch(() => ({}));
+      MEMORY_OK = !!health.memory;
+      const memCb = document.getElementById('r-memory');
+      if (!MEMORY_OK) { memCb.checked = false; memCb.disabled = true; memCb.parentElement.title = 'Memory DB unavailable — see orchestrator .env'; }
+      await loadConversations();
     } catch {
       ui.classList.add('hidden');
       offline.classList.remove('hidden');
+    }
+  }
+
+  async function loadConversations() {
+    const sel = document.getElementById('r-conversation');
+    if (!MEMORY_OK) { sel.innerHTML = '<option value="">(memory off)</option>'; sel.disabled = true; return; }
+    let convs = [];
+    try { convs = await fetch(ORCH_BASE + '/api/conversations').then(r => r.json()); } catch { /* ignore */ }
+    const opts = ['<option value="">➕ New conversation</option>'].concat(
+      convs.map(c => {
+        const label = (c.title || c.conversation_id.slice(0, 8)) + ' · ' + c.message_count + ' msg';
+        return `<option value="${esc(c.conversation_id)}">${esc(label)}</option>`;
+      }));
+    sel.innerHTML = opts.join('');
+    sel.value = currentConversation && convs.some(c => c.conversation_id === currentConversation) ? currentConversation : '';
+    if (!sel.value) setConversation(null);
+  }
+
+  async function renderHistory(conversationId) {
+    const stream = document.getElementById('r-stream');
+    stream.innerHTML = '';
+    if (!conversationId) return;
+    let msgs = [];
+    try { msgs = await fetch(ORCH_BASE + '/api/conversations/' + conversationId + '/messages').then(r => r.json()); } catch { return; }
+    for (const m of msgs) {
+      if (m.role === 'user') streamBubble('text', `<span class="meta-line">🧑 you</span>\n${esc(m.content)}`);
+      else if (m.role === 'assistant') streamBubble('text', esc(m.content));
     }
   }
 
@@ -508,8 +555,15 @@
     const provider = document.getElementById('r-provider').value;
     const model = document.getElementById('r-model').value;
     const write = document.getElementById('r-write').checked ? '1' : '0';
+    const memory = document.getElementById('r-memory').checked ? '1' : '0';
 
-    document.getElementById('r-stream').innerHTML = '';
+    // Keep prior turns visible when continuing a conversation with memory on.
+    if (memory === '1' && currentConversation) {
+      streamBubble('text', `<span class="meta-line">🧑 you</span>\n${esc(prompt)}`);
+    } else {
+      document.getElementById('r-stream').innerHTML = '';
+    }
+    document.getElementById('r-prompt').value = '';
     document.getElementById('r-run').disabled = true;
     document.getElementById('r-stop').classList.remove('hidden');
 
@@ -522,21 +576,28 @@
       document.getElementById('r-stop').classList.add('hidden');
     };
 
-    const url = ORCH_BASE + '/api/agent-stream'
+    let url = ORCH_BASE + '/api/agent-stream'
       + '?agent=' + encodeURIComponent(agent)
       + '&provider=' + encodeURIComponent(provider)
       + '&model=' + encodeURIComponent(model)
       + '&write=' + write
+      + '&memory=' + memory
       + '&prompt=' + encodeURIComponent(prompt);
+    if (memory === '1' && currentConversation) url += '&conversation=' + encodeURIComponent(currentConversation);
     es = new EventSource(url);
 
-    es.addEventListener('meta', e => { const d = JSON.parse(e.data); streamBubble('text', `<span class="meta-line">▶ ${esc(d.agent)} · ${esc(d.provider)} · ${esc(d.model)} · ${esc(d.mode)}</span>`); });
+    es.addEventListener('meta', e => {
+      const d = JSON.parse(e.data);
+      if (d.conversation) setConversation(d.conversation);
+      const memTag = d.memory ? ' · 🧠 memory' : '';
+      streamBubble('text', `<span class="meta-line">▶ ${esc(d.agent)} · ${esc(d.provider)} · ${esc(d.model)} · ${esc(d.mode)}${memTag}</span>`);
+    });
     es.addEventListener('tools', e => { const d = JSON.parse(e.data); streamBubble('text', `<span class="meta-line">🛠 tools: ${d.tools.map(esc).join(', ')}</span>`); });
     es.addEventListener('text', e => { streamBubble('text', esc(JSON.parse(e.data).text)); });
     es.addEventListener('tool_call', e => { const d = JSON.parse(e.data); streamBubble('tool', `<div class="bt-head">→ ${esc(d.name)}</div><div class="mono">${esc(JSON.stringify(d.args))}</div>`); });
     es.addEventListener('tool_result', e => { let r = JSON.parse(e.data).result || ''; if (r.length > 1500) r = r.slice(0, 1500) + '…'; streamBubble('toolres', esc(r)); });
     es.addEventListener('done', e => { const d = JSON.parse(e.data); if (d.note) streamBubble('text', `<span class="meta-line">(${esc(d.note)})</span>`); });
-    es.addEventListener('end', finish);
+    es.addEventListener('end', () => { finish(); if (memory === '1') loadConversations(); });
     es.addEventListener('error', e => {
       if (e.data) { let m = 'error'; try { m = JSON.parse(e.data).error; } catch { /* keep */ } streamBubble('err', '⚠ ' + esc(m)); }
       else if (!finished) streamBubble('err', '⚠ connection closed');
@@ -552,7 +613,19 @@
     streamBubble('text', '<span class="meta-line">⏹ stopped</span>');
   });
 
-  initRunPanel();
+  document.getElementById('r-new').addEventListener('click', () => {
+    setConversation(null);
+    document.getElementById('r-conversation').value = '';
+    document.getElementById('r-stream').innerHTML = '';
+    document.getElementById('r-prompt').focus();
+  });
+
+  document.getElementById('r-conversation').addEventListener('change', e => {
+    setConversation(e.target.value || null);
+    renderHistory(currentConversation);
+  });
+
+  initRunPanel().then(() => { if (currentConversation) renderHistory(currentConversation); });
 </script>
 </body>
 </html>

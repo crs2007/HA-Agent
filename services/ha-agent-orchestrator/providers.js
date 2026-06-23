@@ -50,11 +50,14 @@ async function* runAgent(opts) {
   else yield* runOpenAICompatible(opts);
 }
 
-async function* runAnthropic({ model, system, prompt, tools, callTool }) {
+async function* runAnthropic({ model, system, prompt, tools, callTool, history = [] }) {
   const Anthropic = require('@anthropic-ai/sdk');
   const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
   const atools = toAnthropicTools(tools);
-  const messages = [{ role: 'user', content: prompt }];
+  const messages = [
+    ...history.map(m => ({ role: m.role, content: m.content })),
+    { role: 'user', content: prompt },
+  ];
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     const resp = await client.messages.create({
@@ -87,14 +90,18 @@ async function* runAnthropic({ model, system, prompt, tools, callTool }) {
   yield { type: 'done', usage: null, note: 'max turns reached' };
 }
 
-async function* runOpenAICompatible({ provider, model, system, prompt, tools, callTool }) {
+async function* runOpenAICompatible({ provider, model, system, prompt, tools, callTool, history = [] }) {
   const OpenAI = require('openai');
   const client = provider === 'ollama'
     ? new OpenAI({ baseURL: process.env.OLLAMA_BASE_URL || 'http://localhost:11434/v1', apiKey: 'ollama' })
     : new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
   const otools = toOpenAITools(tools);
-  const messages = [{ role: 'system', content: system }, { role: 'user', content: prompt }];
+  const messages = [
+    { role: 'system', content: system },
+    ...history.map(m => ({ role: m.role, content: m.content })),
+    { role: 'user', content: prompt },
+  ];
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     const resp = await client.chat.completions.create({

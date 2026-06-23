@@ -55,13 +55,38 @@ MSSQL_PASSWORD=
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| GET | `/api/health` | Liveness + connected MCP tool names |
+| GET | `/api/health` | Liveness + MCP tool names + `memory` (chat DB) flag |
 | GET | `/api/providers` | Which providers are configured + model lists |
 | GET | `/api/orch/agents` | BMAD agent roster (from `config.yaml`) |
-| GET | `/api/agent-stream?agent=&provider=&model=&prompt=&write=` | SSE run |
+| GET | `/api/agent-stream?agent=&provider=&model=&prompt=&write=&memory=&conversation=` | SSE run |
+| GET | `/api/conversations` | List stored conversations |
+| GET | `/api/conversations/:id/messages` | Transcript of one conversation |
+| DELETE | `/api/conversations/:id` | Delete a conversation |
 
 `agent-stream` SSE events: `meta`, `tools`, `text`, `tool_call`, `tool_result`,
-`done`, `end`, `error`.
+`done`, `end`, `error`. The `meta` event echoes the `conversation` id and
+`memory` flag.
+
+## Memory (conversation history)
+
+Like agent_workshop's "Memory" toggle, but **persisted in the TaskManager DB**
+under a dedicated `chat` schema (`chat.Conversations` + `chat.Messages`) instead
+of the browser. With `memory=1`, the orchestrator loads the conversation's prior
+user/assistant turns from the DB and replays them to the model each request, then
+persists the new turn. Omit `conversation` to start a new one (the id comes back
+in the `meta` event).
+
+Apply the schema once (it's idempotent):
+
+```bash
+node tools/database/run-sql.js 10_chat_memory.sql   # with MSSQL_* env set
+```
+
+If the chat DB is unreachable, `/api/health` reports `memory:false`, the UI
+disables the Memory toggle, and agents still run statelessly.
+
+`db.js` connects with the same `MSSQL_*` env as the MCP server, through the
+ownership-chained `chat.usp_*` procedures (granted to `TaskAppRole`).
 
 ## Safety
 

@@ -20,6 +20,7 @@ const path = require('path');
 const { McpStdioClient } = require('./mcp-client');
 const { runAgent, filterTools } = require('./providers');
 const { parseRoster, loadSystemPrompt } = require('./agents');
+const db = require('./db');
 
 const PORT = process.env.ORCH_PORT || 3002;
 const ROOT = path.join(__dirname, '..', '..');
@@ -69,11 +70,30 @@ app.use((req, res, next) => {
 });
 
 app.get('/api/health', (req, res) =>
-  res.json({ ok: true, mcpReady, tools: mcp.tools.map(t => t.name) }));
+  res.json({ ok: true, mcpReady, memory: db.isAvailable(), tools: mcp.tools.map(t => t.name) }));
 
 app.get('/api/providers', (req, res) => res.json(providerStatus()));
 
 app.get('/api/orch/agents', (req, res) => res.json(parseRoster()));
+
+// ── Conversation memory (chat schema) ───────────────────────────────────────
+app.get('/api/conversations', async (req, res) => {
+  if (!db.isAvailable()) return res.status(503).json({ error: 'memory DB unavailable' });
+  try { res.json(await db.listConversations(Number(req.query.limit) || 50)); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/conversations/:id/messages', async (req, res) => {
+  if (!db.isAvailable()) return res.status(503).json({ error: 'memory DB unavailable' });
+  try { res.json(await db.getMessages(req.params.id)); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.delete('/api/conversations/:id', async (req, res) => {
+  if (!db.isAvailable()) return res.status(503).json({ error: 'memory DB unavailable' });
+  try { await db.deleteConversation(req.params.id); res.sendStatus(204); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
 
 app.get('/api/agent-stream', async (req, res) => {
   const agent = req.query.agent || 'ha-task-manager';
@@ -87,6 +107,10 @@ app.get('/api/agent-stream', async (req, res) => {
   if (!ps.configured) return res.status(400).json({ error: `provider ${provider} not configured (missing API key)` });
   const model = req.query.model || ps.default;
 
+  // Memory is on only when requested AND the chat DB is reachable.
+  const memory = req.query.memory === '1' && db.isAvailable();
+  let conversationId = req.query.conversation || null;
+
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
@@ -96,19 +120,43 @@ app.get('/api/agent-stream', async (req, res) => {
     res.write(`data: ${JSON.stringify(data)}\n\n`);
   };
 
-  sse('meta', { agent, provider, model, mode: allowWrites ? 'write' : 'read-only' });
-
   try {
     if (!mcpReady) { sse('error', { error: 'MCP not ready' }); return res.end(); }
+
+    // Load (or create) the conversation and its replay history.
+    let history = [];
+    if (memory) {
+      if (!conversationId) {
+        const title = prompt.slice(0, 80);
+        const conv = await db.createConversation({ agent, provider, model, title });
+        conversationId = conv.conversation_id;
+      } else {
+        history = await db.getHistory(conversationId);
+      }
+      await db.addMessage({ conversationId, role: 'user', content: prompt });
+    }
+
+    sse('meta', {
+      agent, provider, model,
+      mode: allowWrites ? 'write' : 'read-only',
+      memory, conversation: conversationId,
+    });
+
     const tools = filterTools(mcp.tools, allowWrites);
     sse('tools', { tools: tools.map(t => t.name) });
     const system = loadSystemPrompt(agent, { allowWrites });
 
+    let assistantText = '';
     for await (const ev of runAgent({
-      provider, model, system, prompt, tools,
+      provider, model, system, prompt, tools, history,
       callTool: (n, a) => mcp.callTool(n, a),
     })) {
+      if (ev.type === 'text' && ev.text) assistantText += (assistantText ? '\n' : '') + ev.text;
       sse(ev.type, ev);
+    }
+
+    if (memory && assistantText) {
+      await db.addMessage({ conversationId, role: 'assistant', content: assistantText, provider, model });
     }
     sse('end', {});
   } catch (e) {
@@ -125,6 +173,12 @@ app.get('/api/agent-stream', async (req, res) => {
     console.log(`MCP ready — ${mcp.tools.length} tools from mssql server`);
   } catch (e) {
     console.error('MCP connect failed (agent runs will error):', e.message);
+  }
+  try {
+    await db.init();
+    console.log('Memory DB connected (chat schema) — conversation memory enabled');
+  } catch (e) {
+    console.error('Memory DB unavailable (memory disabled, agent still runs):', e.message);
   }
   app.listen(PORT, () => console.log(`HA Agent Orchestrator on http://localhost:${PORT}`));
 })();
