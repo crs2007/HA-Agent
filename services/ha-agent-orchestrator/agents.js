@@ -63,7 +63,23 @@ function extractPersona(agentName) {
   return '';
 }
 
-function loadSystemPrompt(agentName, { allowWrites } = {}) {
+// Human-readable hint for each MCP server id, so the system prompt tells the
+// agent what its connected tools can actually reach.
+const SERVER_HINT = {
+  mssql: 'the Tix task board (SQL)',
+  'ha-mcp': 'Home Assistant (entities, states, services, dashboards)',
+  'ha-mcp-alternative': 'Home Assistant (alternative)',
+  homeassistant: 'Home Assistant Assist',
+  github: 'GitHub (repos, issues, PRs)',
+  proxmox: 'Proxmox (VMs, containers, snapshots)',
+  immich: 'Immich (photos)',
+  playwright: 'a headless browser',
+  tavily: 'web search',
+  context7: 'library documentation',
+  ssh: 'SSH to the HA host',
+};
+
+function loadSystemPrompt(agentName, { allowWrites, servers = [] } = {}) {
   const meta = parseRoster().find(a => a.name === agentName);
   const persona = extractPersona(agentName);
   const name = meta ? meta.displayName : agentName;
@@ -73,10 +89,14 @@ function loadSystemPrompt(agentName, { allowWrites } = {}) {
     ? 'Write tools are ENABLED. For any Home Assistant config change you MUST follow the live-instance-first rule: read live state first and route changes through a draft PR for human review — never edit live HA config directly.'
     : 'You are in READ-ONLY mode: use only query/read tools. Do NOT create, update, delete, archive, or otherwise mutate anything.';
 
+  const reach = servers.length
+    ? `You have MCP tools reaching: ${servers.map(id => `${id} (${SERVER_HINT[id] || 'tools'})`).join('; ')}. Tool names are namespaced \`server__tool\` — call them by their full name.`
+    : 'You have tools available via MCP.';
+
   return [
     `You are ${name}${title}, an agent in Sharon's Home Assistant BMAD system, operating headless in a web console.`,
     persona ? `\nPersona: ${persona}` : '',
-    `\nYou have tools available via MCP (the Tix task board). Be concise and factual, briefly state your reasoning, and prefer calling a tool over guessing. ${safety}`,
+    `\n${reach} Be concise and factual, briefly state your reasoning, and prefer calling a tool over guessing. ${safety}`,
   ].join('');
 }
 

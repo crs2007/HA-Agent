@@ -3,7 +3,18 @@
 Host-side service that lets the **Agent Console** (`http://localhost:3001/agents`)
 actually *drive* a BMAD agent and stream its activity live. Provider-agnostic:
 **Anthropic Claude**, **OpenAI**, and **Ollama** (local). Tools reach the system
-through an **MCP client** — currently the `mssql` Tix task-board server.
+through an **MCP manager** that connects to the project's `.mcp.json` servers
+(default: `mssql`/Tix, `ha-mcp`, `github`, `proxmox`, `immich`, `tavily`,
+`context7`, `playwright`) and presents their tools as one namespaced catalog
+(`serverId__tool`). Left out of the default: the redundant HA fallbacks
+(`ha-mcp-alternative`, `homeassistant`) since `ha-mcp` covers Home Assistant,
+and `ssh` (its `ssh-mcp` arg-forwarding currently fails under npx on Windows).
+Add any of them back via `ORCH_MCP_SERVERS`.
+
+The console shows a **per-run server picker** so each agent run only loads the
+tools it needs — essential because the full set is hundreds of tools, far more
+than a local Ollama model can handle and costly for any model. Pick the one or
+two servers relevant to the task.
 
 ## Why it runs on the host (not the container)
 
@@ -16,7 +27,11 @@ host too, so the console page (served from `:3001`) connects here at `:3002`.
 browser ──/agents page (port 3001)──▶ EventSource ──▶ orchestrator (port 3002)
                                                           │
                                                           ├─ provider: Claude / OpenAI / Ollama
-                                                          └─ MCP client ─▶ mssql task-board server
+                                                          └─ MCP manager ─┬─▶ mssql (Tix task board)
+                                                                          ├─▶ ha-mcp (Home Assistant)
+                                                                          ├─▶ github
+                                                                          ├─▶ proxmox
+                                                                          └─▶ immich / tavily / context7 / playwright
 ```
 
 ## Setup
@@ -42,30 +57,40 @@ OPENAI_API_KEY=             # https://platform.openai.com/
 OLLAMA_BASE_URL=http://localhost:11434/v1
 OLLAMA_MODELS=llama3.1:latest   # comma-separated; first is the UI default
 
-# Tix DB — passed to the spawned mssql MCP server.
-# Leave MSSQL_USER blank for Windows Auth / named pipes (host default);
-# set these for SQL-auth/TCP (mirror services/ha-task-server/.env).
+# Which .mcp.json servers to connect at startup (comma-separated). Optional —
+# defaults to the full set below. Trim it to cut startup cost / child processes.
+ORCH_MCP_SERVERS=mssql,ha-mcp,github,proxmox,immich,tavily,context7,playwright
+ORCH_MCP_START_TIMEOUT_MS=45000   # per-server spawn timeout
+
+# Memory DB (chat schema). Used by db.js, NOT by the MCP servers — those get
+# their own credentials from .mcp.json. Leave MSSQL_USER blank for Windows Auth.
 MSSQL_SERVER=
 MSSQL_DATABASE=TaskManager
 MSSQL_USER=
 MSSQL_PASSWORD=
 ```
 
+> **Note on MCP credentials:** the MCP servers are spawned exactly as declared in
+> the project's `.mcp.json` (same servers Claude Code uses), with `cwd` set to the
+> repo root. The `MSSQL_*` vars above are only for the chat-memory DB (`db.js`).
+
 ## Endpoints
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| GET | `/api/health` | Liveness + MCP tool names + `memory` (chat DB) flag |
+| GET | `/api/health` | Liveness + per-server status + MCP tool names + `memory` flag |
 | GET | `/api/providers` | Which providers are configured + model lists |
 | GET | `/api/orch/agents` | BMAD agent roster (from `config.yaml`) |
-| GET | `/api/agent-stream?agent=&provider=&model=&prompt=&write=&memory=&conversation=` | SSE run |
+| GET | `/api/orch/mcp-servers` | Connected MCP servers + per-server tool counts (for the picker) |
+| GET | `/api/agent-stream?agent=&provider=&model=&prompt=&write=&memory=&conversation=&servers=` | SSE run |
 | GET | `/api/conversations` | List stored conversations |
 | GET | `/api/conversations/:id/messages` | Transcript of one conversation |
 | DELETE | `/api/conversations/:id` | Delete a conversation |
 
-`agent-stream` SSE events: `meta`, `tools`, `text`, `tool_call`, `tool_result`,
-`done`, `end`, `error`. The `meta` event echoes the `conversation` id and
-`memory` flag.
+`servers` is a comma-separated list of connected server ids to expose for that
+run (empty → all connected). `agent-stream` SSE events: `meta`, `tools`, `text`,
+`tool_call`, `tool_result`, `done`, `end`, `error`. The `meta` event echoes the
+`conversation` id, `memory` flag, and the `servers` actually used.
 
 ## Memory (conversation history)
 
@@ -90,15 +115,20 @@ ownership-chained `chat.usp_*` procedures (granted to `TaskAppRole`).
 
 ## Safety
 
-- **Read-only by default.** `write=1` is required to expose mutating tools, and
-  the system prompt enforces the live-instance-first / draft-PR rule for any HA
-  config change. Read-only mode restricts the agent to query tools only
-  (`task_list`, `task_get`, `task_stats`, `execute_query`, …).
+- **Read-only by default.** `write=1` is required to expose mutating tools. With
+  many servers an allowlist doesn't scale, so read-only is decided by a
+  **name heuristic** (`isReadOnlyTool` in `providers.js`): get/list/search/read/
+  eval/history/stats/… count as reads; everything else (set/create/delete/
+  restart/`call_service`, `execute_statement`, …) is a write, hidden unless
+  `write=1`. Default-deny — an unrecognized name is treated as a write.
+- The system prompt still enforces the live-instance-first / draft-PR rule for any
+  HA config change when writes are enabled.
 - Agent loops are bounded (`MAX_TURNS = 8` in `providers.js`).
 
 ## Files
 
 - `server.js` — Express + SSE + MCP lifecycle
-- `providers.js` — unified tool-calling loop for Claude / OpenAI / Ollama
-- `mcp-client.js` — minimal stdio JSON-RPC MCP client
+- `providers.js` — unified tool-calling loop + read-only heuristic
+- `mcp-manager.js` — connects the curated `.mcp.json` servers, namespaces + routes tools
+- `mcp-client.js` — minimal stdio JSON-RPC MCP client (one per server)
 - `agents.js` — roster + console system-prompt builder

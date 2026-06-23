@@ -12,10 +12,12 @@
 const { spawn } = require('child_process');
 
 class McpStdioClient {
-  constructor(command, args = [], env = {}) {
+  constructor(command, args = [], env = {}, opts = {}) {
     this.command = command;
     this.args = args;
     this.env = env;
+    this.cwd = opts.cwd;
+    this.label = opts.label || 'mcp';
     this.proc = null;
     this.buf = '';
     this.nextId = 1;
@@ -25,8 +27,20 @@ class McpStdioClient {
 
   start() {
     return new Promise((resolve, reject) => {
-      this.proc = spawn(this.command, this.args, {
+      // .cmd/.bat (e.g. npx.cmd) are batch scripts and need a shell on Windows.
+      // Under shell mode Node concatenates command+args unquoted, so a path with
+      // spaces ("C:\Program Files\…") breaks — pre-quote and pass empty args.
+      const shell = /\.(cmd|bat)$/i.test(this.command);
+      let command = this.command, args = this.args;
+      if (shell) {
+        const q = s => /\s/.test(s) ? `"${s}"` : s;
+        command = [q(this.command), ...this.args.map(q)].join(' ');
+        args = [];
+      }
+      this.proc = spawn(command, args, {
         env: { ...process.env, ...this.env },
+        cwd: this.cwd || undefined,
+        shell,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
       this.proc.on('error', reject);
@@ -37,7 +51,7 @@ class McpStdioClient {
       });
       this.proc.stdout.setEncoding('utf8');
       this.proc.stdout.on('data', chunk => this._onData(chunk));
-      this.proc.stderr.on('data', d => process.stderr.write('[mcp] ' + d));
+      this.proc.stderr.on('data', d => process.stderr.write(`[${this.label}] ` + d));
       this._init().then(resolve, reject);
     });
   }

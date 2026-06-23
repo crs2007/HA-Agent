@@ -205,6 +205,9 @@
   .btn-ghost { background: var(--surface2); color: var(--text); border: 1px solid var(--border); }
   .write-warn { color: var(--high); font-size: 12px; }
   .offline { color: var(--high); font-size: 13px; }
+  .server-picker { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+  .server-chip { padding: 4px 10px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface2); }
+  .server-chip.off { opacity: .5; cursor: not-allowed; }
   .stream { display: flex; flex-direction: column; gap: 8px; max-height: 46vh; overflow-y: auto; margin-top: 6px; }
   .bubble { border-radius: 8px; padding: 9px 12px; font-size: 13px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
   .bubble.text { background: var(--surface2); border: 1px solid var(--border); }
@@ -258,6 +261,10 @@
         <div class="field"><label>Model</label><select id="r-model"></select></div>
         <div class="field"><label>Conversation</label><select id="r-conversation"></select></div>
         <div class="field"><label>&nbsp;</label><button class="btn btn-ghost" id="r-new">+ New chat</button></div>
+      </div>
+      <div class="field" id="r-servers-field" style="margin-bottom:8px;">
+        <label>MCP tools <span class="muted">— which servers this run can reach</span></label>
+        <div id="r-servers" class="server-picker"></div>
       </div>
       <textarea id="r-prompt" placeholder="Ask the agent to do something (read-only by default)…"></textarea>
       <div class="run-row2">
@@ -497,6 +504,7 @@
       MEMORY_OK = !!health.memory;
       const memCb = document.getElementById('r-memory');
       if (!MEMORY_OK) { memCb.checked = false; memCb.disabled = true; memCb.parentElement.title = 'Memory DB unavailable — see orchestrator .env'; }
+      renderServerPicker(health.servers || []);
       await loadConversations();
     } catch {
       ui.classList.add('hidden');
@@ -529,6 +537,24 @@
       if (m.role === 'user') streamBubble('text', `<span class="meta-line">🧑 you</span>\n${esc(m.content)}`);
       else if (m.role === 'assistant') streamBubble('text', esc(m.content));
     }
+  }
+
+  // Render one toggle per connected MCP server. Ready servers are checked by
+  // default; failed ones are shown disabled with their error as a tooltip.
+  function renderServerPicker(servers) {
+    const box = document.getElementById('r-servers');
+    if (!servers.length) { box.innerHTML = '<span class="muted">no MCP servers connected</span>'; return; }
+    box.innerHTML = servers.map(s => {
+      const dis = s.ready ? '' : ' disabled';
+      const tip = s.ready ? `${s.toolCount} tools` : `unavailable: ${esc(s.error || 'failed')}`;
+      return `<label class="check server-chip${s.ready ? '' : ' off'}" title="${esc(tip)}">`
+        + `<input type="checkbox" value="${esc(s.id)}"${s.ready ? ' checked' : ''}${dis}> `
+        + `${esc(s.id)} <span class="muted">(${s.ready ? s.toolCount : '×'})</span></label>`;
+    }).join('');
+  }
+
+  function selectedServers() {
+    return [...document.querySelectorAll('#r-servers input:checked')].map(i => i.value);
   }
 
   function populateModels() {
@@ -582,6 +608,7 @@
       + '&model=' + encodeURIComponent(model)
       + '&write=' + write
       + '&memory=' + memory
+      + '&servers=' + encodeURIComponent(selectedServers().join(','))
       + '&prompt=' + encodeURIComponent(prompt);
     if (memory === '1' && currentConversation) url += '&conversation=' + encodeURIComponent(currentConversation);
     es = new EventSource(url);
@@ -590,7 +617,8 @@
       const d = JSON.parse(e.data);
       if (d.conversation) setConversation(d.conversation);
       const memTag = d.memory ? ' · 🧠 memory' : '';
-      streamBubble('text', `<span class="meta-line">▶ ${esc(d.agent)} · ${esc(d.provider)} · ${esc(d.model)} · ${esc(d.mode)}${memTag}</span>`);
+      const srvTag = (d.servers && d.servers.length) ? ' · 🔌 ' + d.servers.map(esc).join(',') : '';
+      streamBubble('text', `<span class="meta-line">▶ ${esc(d.agent)} · ${esc(d.provider)} · ${esc(d.model)} · ${esc(d.mode)}${memTag}${srvTag}</span>`);
     });
     es.addEventListener('tools', e => { const d = JSON.parse(e.data); streamBubble('text', `<span class="meta-line">🛠 tools: ${d.tools.map(esc).join(', ')}</span>`); });
     es.addEventListener('text', e => { streamBubble('text', esc(JSON.parse(e.data).text)); });

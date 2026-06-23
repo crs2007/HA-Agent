@@ -16,14 +16,28 @@
 
 const MAX_TURNS = 8;
 
-// Tools considered safe in read-only mode (everything else is a write/mutation).
-const READ_ONLY_TOOLS = new Set([
+// Read-only classification by tool-name heuristic, so it scales across every
+// MCP server (mssql, ha-mcp, github, proxmox, …) without a hand-kept allowlist.
+// Default-DENY: a tool counts as read-only only if its (un-namespaced) name
+// clearly reads/queries; anything else is treated as a write and hidden unless
+// write=1. A few non-obvious reads are pinned explicitly.
+const READ_VERB = /^(get|list|search|read|eval|fetch|find|query|describe|show|view|ping|map|status|info|overview|history|stats?|exposure|trace|capabilit|resolve|crawl|extract|inspect)/i;
+const READ_CONTAINS = /(_get_|_get$|_list_|_list$|_search|_history|_stats?(_|$)|_status|_info|_traces?|_exposure|_schema|_eval(_|$))/i;
+const READ_PINNED = new Set([
   'execute_query', 'list_tables', 'list_stored_procedures',
   'task_list', 'task_get', 'task_stats', 'task_archive_list', 'task_audit',
+  'GetLiveContext', 'GetDateTime',
 ]);
 
+// Accepts a bare or `serverId__tool` name; classifies on the un-namespaced part.
+function isReadOnlyTool(name) {
+  const idx = name.indexOf('__');
+  const bare = idx === -1 ? name : name.slice(idx + 2);
+  return READ_PINNED.has(bare) || READ_VERB.test(bare) || READ_CONTAINS.test(bare);
+}
+
 function filterTools(tools, allowWrites) {
-  return allowWrites ? tools : tools.filter(t => READ_ONLY_TOOLS.has(t.name));
+  return allowWrites ? tools : tools.filter(t => isReadOnlyTool(t.name));
 }
 
 function toAnthropicTools(tools) {
@@ -129,4 +143,4 @@ async function* runOpenAICompatible({ provider, model, system, prompt, tools, ca
   yield { type: 'done', usage: null, note: 'max turns reached' };
 }
 
-module.exports = { runAgent, filterTools, READ_ONLY_TOOLS };
+module.exports = { runAgent, filterTools, isReadOnlyTool };
