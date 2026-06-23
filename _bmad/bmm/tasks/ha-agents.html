@@ -187,6 +187,34 @@
     background: var(--critical-bg); border: 1px solid var(--critical); color: var(--critical);
     font-size: 13px;
   }
+  /* ── Run Agent panel ── */
+  .run-panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+  .run-controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 10px; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: .4px; }
+  .run-panel select, .run-panel textarea {
+    background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+    border-radius: 6px; padding: 7px 10px; font-size: 13px; outline: none;
+  }
+  .run-panel select:focus, .run-panel textarea:focus { border-color: var(--accent); }
+  .run-panel textarea { width: 100%; min-height: 62px; resize: vertical; font-family: inherit; }
+  .run-row2 { display: flex; gap: 12px; align-items: center; margin: 10px 0; flex-wrap: wrap; }
+  .btn { padding: 8px 16px; border-radius: 6px; border: none; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-primary:disabled { opacity: .5; cursor: not-allowed; }
+  .btn-ghost { background: var(--surface2); color: var(--text); border: 1px solid var(--border); }
+  .write-warn { color: var(--high); font-size: 12px; }
+  .offline { color: var(--high); font-size: 13px; }
+  .stream { display: flex; flex-direction: column; gap: 8px; max-height: 46vh; overflow-y: auto; margin-top: 6px; }
+  .bubble { border-radius: 8px; padding: 9px 12px; font-size: 13px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
+  .bubble.text { background: var(--surface2); border: 1px solid var(--border); }
+  .bubble.tool { background: var(--inprogress-bg); border: 1px solid var(--inprogress); }
+  .bubble.tool .bt-head { font-weight: 700; color: var(--inprogress); font-family: 'Consolas','Monaco',monospace; font-size: 12px; margin-bottom: 4px; }
+  .bubble.toolres { background: var(--done-bg); border: 1px solid var(--done); font-family: 'Consolas','Monaco',monospace; font-size: 12px; }
+  .bubble.err { background: var(--critical-bg); border: 1px solid var(--critical); color: var(--critical); }
+  .bubble .mono { font-family: 'Consolas','Monaco',monospace; font-size: 12px; }
+  .meta-line { font-size: 12px; color: var(--text-muted); }
+
   .hidden { display: none !important; }
 </style>
 </head>
@@ -217,6 +245,30 @@
 
 <!-- Health strip -->
 <div class="health" id="health"></div>
+
+<!-- Run an agent -->
+<section>
+  <div class="section-title">🚀 Run an Agent <span class="muted">— drive an agent live via the orchestrator</span></div>
+  <div class="run-panel">
+    <div class="offline hidden" id="orch-offline">⚠ Orchestrator offline. Start it on the host: <span class="mono">cd services/ha-agent-orchestrator &amp;&amp; npm start</span> (port 3002).</div>
+    <div id="run-ui" class="hidden">
+      <div class="run-controls">
+        <div class="field"><label>Agent</label><select id="r-agent"></select></div>
+        <div class="field"><label>Provider</label><select id="r-provider"></select></div>
+        <div class="field"><label>Model</label><select id="r-model"></select></div>
+      </div>
+      <textarea id="r-prompt" placeholder="Ask the agent to do something (read-only by default)…"></textarea>
+      <div class="run-row2">
+        <label class="check"><input type="checkbox" id="r-write"> Allow write tools</label>
+        <span class="write-warn hidden" id="r-write-warn">⚠ Write mode — HA config changes still route through draft PRs.</span>
+        <div class="spacer"></div>
+        <button class="btn btn-ghost hidden" id="r-stop">Stop</button>
+        <button class="btn btn-primary" id="r-run">Run ▶</button>
+      </div>
+      <div class="stream" id="r-stream"></div>
+    </div>
+  </div>
+</section>
 
 <!-- Roster -->
 <section>
@@ -396,6 +448,111 @@
   document.getElementById('show-done').addEventListener('change', load);
   load();
   setInterval(load, 15000);  // auto-refresh every 15s
+
+  // ── Run Agent panel (talks to the host orchestrator on :3002) ──
+  const ORCH_BASE = location.protocol + '//' + location.hostname + ':3002';
+  let PROVIDERS = {};
+  let es = null;
+
+  async function initRunPanel() {
+    const offline = document.getElementById('orch-offline');
+    const ui = document.getElementById('run-ui');
+    try {
+      const [provs, agents] = await Promise.all([
+        fetch(ORCH_BASE + '/api/providers').then(r => r.json()),
+        fetch(ORCH_BASE + '/api/orch/agents').then(r => r.json()),
+      ]);
+      PROVIDERS = provs;
+      offline.classList.add('hidden');
+      ui.classList.remove('hidden');
+
+      const aSel = document.getElementById('r-agent');
+      aSel.innerHTML = agents.map(a => `<option value="${esc(a.name)}">${a.icon || '🤖'} ${esc(a.displayName)}</option>`).join('');
+      aSel.value = 'ha-task-manager';
+
+      const pSel = document.getElementById('r-provider');
+      const entries = Object.entries(provs);
+      pSel.innerHTML = entries.map(([k, v]) =>
+        `<option value="${k}"${v.configured ? '' : ' disabled'}>${k}${v.configured ? '' : ' (not configured)'}</option>`).join('');
+      const firstOk = entries.find(([, v]) => v.configured);
+      pSel.value = firstOk ? firstOk[0] : entries[0][0];
+      populateModels();
+      pSel.addEventListener('change', populateModels);
+    } catch {
+      ui.classList.add('hidden');
+      offline.classList.remove('hidden');
+    }
+  }
+
+  function populateModels() {
+    const info = PROVIDERS[document.getElementById('r-provider').value] || { models: [], default: '' };
+    const mSel = document.getElementById('r-model');
+    mSel.innerHTML = (info.models || []).map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+    if (info.default) mSel.value = info.default;
+  }
+
+  function streamBubble(cls, html) {
+    const s = document.getElementById('r-stream');
+    s.appendChild(el('div', 'bubble ' + cls, html));
+    s.scrollTop = s.scrollHeight;
+  }
+
+  document.getElementById('r-write').addEventListener('change', e =>
+    document.getElementById('r-write-warn').classList.toggle('hidden', !e.target.checked));
+
+  function runAgentStream() {
+    if (es) { es.close(); es = null; }
+    const prompt = document.getElementById('r-prompt').value.trim();
+    if (!prompt) return;
+    const agent = document.getElementById('r-agent').value;
+    const provider = document.getElementById('r-provider').value;
+    const model = document.getElementById('r-model').value;
+    const write = document.getElementById('r-write').checked ? '1' : '0';
+
+    document.getElementById('r-stream').innerHTML = '';
+    document.getElementById('r-run').disabled = true;
+    document.getElementById('r-stop').classList.remove('hidden');
+
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      if (es) { es.close(); es = null; }
+      document.getElementById('r-run').disabled = false;
+      document.getElementById('r-stop').classList.add('hidden');
+    };
+
+    const url = ORCH_BASE + '/api/agent-stream'
+      + '?agent=' + encodeURIComponent(agent)
+      + '&provider=' + encodeURIComponent(provider)
+      + '&model=' + encodeURIComponent(model)
+      + '&write=' + write
+      + '&prompt=' + encodeURIComponent(prompt);
+    es = new EventSource(url);
+
+    es.addEventListener('meta', e => { const d = JSON.parse(e.data); streamBubble('text', `<span class="meta-line">▶ ${esc(d.agent)} · ${esc(d.provider)} · ${esc(d.model)} · ${esc(d.mode)}</span>`); });
+    es.addEventListener('tools', e => { const d = JSON.parse(e.data); streamBubble('text', `<span class="meta-line">🛠 tools: ${d.tools.map(esc).join(', ')}</span>`); });
+    es.addEventListener('text', e => { streamBubble('text', esc(JSON.parse(e.data).text)); });
+    es.addEventListener('tool_call', e => { const d = JSON.parse(e.data); streamBubble('tool', `<div class="bt-head">→ ${esc(d.name)}</div><div class="mono">${esc(JSON.stringify(d.args))}</div>`); });
+    es.addEventListener('tool_result', e => { let r = JSON.parse(e.data).result || ''; if (r.length > 1500) r = r.slice(0, 1500) + '…'; streamBubble('toolres', esc(r)); });
+    es.addEventListener('done', e => { const d = JSON.parse(e.data); if (d.note) streamBubble('text', `<span class="meta-line">(${esc(d.note)})</span>`); });
+    es.addEventListener('end', finish);
+    es.addEventListener('error', e => {
+      if (e.data) { let m = 'error'; try { m = JSON.parse(e.data).error; } catch { /* keep */ } streamBubble('err', '⚠ ' + esc(m)); }
+      else if (!finished) streamBubble('err', '⚠ connection closed');
+      finish();
+    });
+  }
+
+  document.getElementById('r-run').addEventListener('click', runAgentStream);
+  document.getElementById('r-stop').addEventListener('click', () => {
+    if (es) { es.close(); es = null; }
+    document.getElementById('r-run').disabled = false;
+    document.getElementById('r-stop').classList.add('hidden');
+    streamBubble('text', '<span class="meta-line">⏹ stopped</span>');
+  });
+
+  initRunPanel();
 </script>
 </body>
 </html>
