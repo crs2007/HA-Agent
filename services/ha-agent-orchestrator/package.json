@@ -5,7 +5,7 @@
   "description": "Provider-agnostic agent orchestrator for the HA_Agent console (Claude / OpenAI / Ollama + MCP tools, SSE streaming).",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node launch.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.30.1",
