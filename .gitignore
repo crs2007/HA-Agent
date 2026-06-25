@@ -9,6 +9,7 @@ _bmad/bmm/knowledge/inventory/raw/
 
 # Log files (contain internal IPs, node/container names)
 *.log
+tools/scheduled/logs/
 
 # Playwright MCP session artifacts (HA URLs, auth errors)
 .playwright-mcp/

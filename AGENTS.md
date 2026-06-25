@@ -86,6 +86,17 @@ Agents don't call each other directly; Sharon orchestrates. Primary flow uses Gi
 
 Handoff note format: `HANDOFF → [target-agent]: [task description]`
 
+## Loop Engineering
+
+Run repeatable work as **loops**, not hand-typed prompts. This harness already has 5 of the 6
+loop parts (written-down context, MCP tool reach, an independent Reviewer, the Tix board as
+on-disk state); the missing part is a **trigger** — the PR pipeline above is a loop, just
+human-paced. Define loopable tasks as a contract: **end state · evidence (live MCP check) ·
+constraints · budget**. Cost is iterations, not tokens. Don't loop one-shot/exploratory/
+uncheckable work. ⛔ Any loop that could edit HA config MUST pull live state first and route
+the edit through the human-review (draft PR) gate — never edit live config unattended.
+Full details: `_bmad/bmm/knowledge/loop-engineering.md`.
+
 ## Key Conventions
 
 - **Notifications:** use `script.smart_announcement_universal_notifier` (not direct TTS)

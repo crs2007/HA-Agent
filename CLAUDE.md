@@ -79,6 +79,17 @@ The Tix task pipeline is backed by the **TaskManager** SQL Server DB (`SQLSERVER
   - Start/rebuild: `docker compose -f services/ha-task-server/docker-compose.yml up -d --build`. With `restart: unless-stopped` it auto-starts whenever Docker Desktop launches.
   - `tools/task-server.js` selects its DB driver by env: TCP `mssql` when `MSSQL_SERVER` is set (container), else named-pipe `msnodesqlv8` (Windows host, original behavior).
 
+## Loop Engineering
+
+Repeatable work should run as **loops**, not hand-typed prompts. This project is already a hand-built agent harness with 5 of the 6 loop parts (written-down context, tool reach, an independent Reviewer, and the Tix board as on-disk state); the missing part is a **trigger**. The PR pipeline (Reviver → Developer → Reviewer → Sharon) *is* a loop — just human-paced.
+
+- Define loopable tasks as a `/goal` contract: **end state · evidence (live MCP check) · constraints · budget** (max attempts/consecutive failures).
+- Cost is **iterations, not tokens** — track cost-per-finished-task; a weak verifier is the most expensive bug.
+- **Don't loop** one-shot, exploratory, or uncheckable work.
+- ⛔ Any loop that could edit HA config MUST pull live state first and route the edit through the human-review (draft PR) gate — never edit live config unattended. See the live-instance-first rule below.
+
+Full details: `_bmad/bmm/knowledge/loop-engineering.md`.
+
 ## Git Workflow — Live-Instance-First Strategy
 
 **The live HA instance is the source of truth.** No GitHub mirror exists yet.
