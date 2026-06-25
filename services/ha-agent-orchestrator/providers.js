@@ -10,11 +10,25 @@
  *   { type:'tool_result', id, name, result }
  *   { type:'done',        usage, note? }
  *
- * Anthropic uses @anthropic-ai/sdk; OpenAI and Ollama share the OpenAI SDK
- * (Ollama exposes an OpenAI-compatible API), differing only in baseURL/key.
+ * Anthropic uses @anthropic-ai/sdk; OpenAI, Ollama, and Gemini share the OpenAI
+ * SDK (Ollama and Gemini both expose OpenAI-compatible APIs), differing only in
+ * baseURL/key.
+ *
+ * The "claude-code" provider is the odd one out: it shells to the local Claude
+ * Code CLI (subscription-billed, runs its own loop + MCP) and lives in
+ * claude-cli.js; runAgent just dispatches to it.
  */
 
+const { runClaudeCode, probeClaudeCli } = require('./claude-cli');
+
 const MAX_TURNS = 8;
+
+// Weak/local models (notably Ollama llama3.x) frequently "call" a tool by
+// printing a JSON blob like {"name":"x","parameters":{…}} into the message
+// content instead of using the provider's structured tool-calling interface.
+// That JSON is never parsed or executed, so the run looks like it acted when it
+// did nothing. Detect that shape so we can surface an honest warning.
+const FABRICATED_TOOLCALL = /\{\s*"name"\s*:\s*"[^"]+"\s*,\s*"(parameters|arguments|args|input)"\s*:/i;
 
 // Read-only classification by tool-name heuristic, so it scales across every
 // MCP server (mssql, ha-mcp, github, proxmox, …) without a hand-kept allowlist.
@@ -61,6 +75,7 @@ function toOpenAITools(tools) {
 
 async function* runAgent(opts) {
   if (opts.provider === 'anthropic') yield* runAnthropic(opts);
+  else if (opts.provider === 'claude-code') yield* runClaudeCode(opts);
   else yield* runOpenAICompatible(opts);
 }
 
@@ -106,9 +121,17 @@ async function* runAnthropic({ model, system, prompt, tools, callTool, history =
 
 async function* runOpenAICompatible({ provider, model, system, prompt, tools, callTool, history = [] }) {
   const OpenAI = require('openai');
-  const client = provider === 'ollama'
-    ? new OpenAI({ baseURL: process.env.OLLAMA_BASE_URL || 'http://localhost:11434/v1', apiKey: 'ollama' })
-    : new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+  const client =
+    provider === 'ollama'
+      ? new OpenAI({ baseURL: process.env.OLLAMA_BASE_URL || 'http://localhost:11434/v1', apiKey: 'ollama' })
+      : provider === 'gemini'
+        ? new OpenAI({
+            // Google exposes an OpenAI-compatible endpoint, so Gemini reuses this
+            // same loop — only the baseURL/key differ (like Ollama).
+            baseURL: process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai/',
+            apiKey: process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY,
+          })
+        : new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
   const otools = toOpenAITools(tools);
   const messages = [
@@ -123,9 +146,17 @@ async function* runOpenAICompatible({ provider, model, system, prompt, tools, ca
       ...(otools.length ? { tools: otools, tool_choice: 'auto' } : {}),
     });
     const msg = resp.choices[0].message;
-    if (msg.content) yield { type: 'text', text: msg.content };
-
     const calls = msg.tool_calls || [];
+    if (msg.content) {
+      yield { type: 'text', text: msg.content };
+      // Honest signal: the model narrated a tool call as text but did not use the
+      // structured interface, so nothing ran. Common with weak local models.
+      if (calls.length === 0 && otools.length && FABRICATED_TOOLCALL.test(msg.content)) {
+        yield { type: 'warning', text:
+          `The ${provider} model "${model}" printed a tool call as plain text instead of invoking it — nothing was executed. Weak local models (e.g. llama3.1) can't reliably drive tools; use the claude-code provider for real agent actions.` };
+      }
+    }
+
     if (calls.length === 0) { yield { type: 'done', usage: resp.usage }; return; }
 
     messages.push(msg);
@@ -143,4 +174,4 @@ async function* runOpenAICompatible({ provider, model, system, prompt, tools, ca
   yield { type: 'done', usage: null, note: 'max turns reached' };
 }
 
-module.exports = { runAgent, filterTools, isReadOnlyTool };
+module.exports = { runAgent, filterTools, isReadOnlyTool, probeClaudeCli };

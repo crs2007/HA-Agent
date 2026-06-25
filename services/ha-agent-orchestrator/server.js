@@ -17,11 +17,15 @@
 require('dotenv').config();
 const express = require('express');
 const { McpManager } = require('./mcp-manager');
-const { runAgent, filterTools } = require('./providers');
+const { runAgent, filterTools, probeClaudeCli } = require('./providers');
 const { parseRoster, loadSystemPrompt } = require('./agents');
 const db = require('./db');
 
 const PORT = process.env.ORCH_PORT || 3002;
+
+// Whether the local Claude Code CLI is installed + reachable (subscription-billed
+// provider). Probed once at startup; read by providerStatus(). See claude-cli.js.
+let claudeReady = false;
 
 // ── MCP: connect to a curated subset of the project's .mcp.json servers ──────
 // (mssql/Tix, ha-mcp, github, proxmox by default; override via ORCH_MCP_SERVERS).
@@ -30,25 +34,52 @@ const PORT = process.env.ORCH_PORT || 3002;
 const mcp = new McpManager();
 let mcpReady = false;
 
+// Comma-separated env override (e.g. OPENAI_MODELS=gpt-4o,gpt-4o-mini); empty → [].
+function envModels(name) {
+  return (process.env[name] || '').split(',').map(s => s.trim()).filter(Boolean);
+}
+
+// Build a provider entry from a Claude-tier→model map. Tiers mirror Claude's
+// reference tiers — high≈opus, balanced≈sonnet, fast≈haiku — so the console can
+// auto-default to the vendor's equivalent of the selected agent's tier. An env
+// override (high→balanced→fast order) replaces the curated defaults when set.
+function tierEntry(configured, tiers, defaultTier, override) {
+  const t = override.length
+    ? { high: override[0], balanced: override[1] || override[0], fast: override[override.length - 1] }
+    : tiers;
+  const models = [...new Set([t.high, t.balanced, t.fast].filter(Boolean))];
+  return { configured, tiers: t, models, default: t[defaultTier] };
+}
+
 function providerStatus() {
   const ollamaModels = (process.env.OLLAMA_MODELS || 'llama3.1:latest')
     .split(',').map(s => s.trim()).filter(Boolean);
+  const ollamaDefault = ollamaModels[0];
+  const claudeTiers = { high: 'claude-opus-4-8', balanced: 'claude-sonnet-4-6', fast: 'claude-haiku-4-5-20251001' };
   return {
-    anthropic: {
-      configured: !!process.env.ANTHROPIC_API_KEY,
-      models: ['claude-opus-4-8', 'claude-sonnet-4-6', 'claude-haiku-4-5-20251001'],
-      default: 'claude-sonnet-4-6',
-    },
-    openai: {
-      configured: !!process.env.OPENAI_API_KEY,
-      models: ['gpt-4o', 'gpt-4o-mini'],
-      default: 'gpt-4o-mini',
-    },
+    anthropic: tierEntry(
+      !!process.env.ANTHROPIC_API_KEY, claudeTiers,
+      'balanced', envModels('ANTHROPIC_MODELS')),
+    // Subscription-billed: same Claude models, run via the local Claude Code CLI
+    // (Pro/Max login) instead of an API key. See claude-cli.js.
+    'claude-code': tierEntry(
+      claudeReady, claudeTiers,
+      'balanced', envModels('CLAUDE_CODE_MODELS')),
+    openai: tierEntry(
+      !!process.env.OPENAI_API_KEY,
+      { high: 'gpt-4o', balanced: 'gpt-4o', fast: 'gpt-4o-mini' },
+      'fast', envModels('OPENAI_MODELS')),
+    gemini: tierEntry(
+      !!(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY),
+      { high: 'gemini-2.5-pro', balanced: 'gemini-2.5-flash', fast: 'gemini-2.5-flash-lite' },
+      'balanced', envModels('GEMINI_MODELS')),
     ollama: {
       configured: true,
       base: process.env.OLLAMA_BASE_URL || 'http://localhost:11434/v1',
+      // Local models vary, so every tier resolves to the configured default.
+      tiers: { high: ollamaDefault, balanced: ollamaDefault, fast: ollamaDefault },
       models: ollamaModels,
-      default: ollamaModels[0],
+      default: ollamaDefault,
     },
   };
 }
@@ -152,10 +183,28 @@ app.get('/api/agent-stream', async (req, res) => {
     sse('tools', { tools: tools.map(t => t.name) });
     const system = loadSystemPrompt(agent, { allowWrites, servers: usedServers });
 
+    // SECURITY GATE: mcp.callTool() will execute ANY connected tool by name —
+    // filterTools() only controls what's advertised. A model (or a prompt
+    // injection) can name a write tool that was hidden in read-only mode, or a
+    // tool on a server not selected for this run. Enforce the filtered set at
+    // execution time, not just advertisement time.
+    const allowed = new Set(tools.map(t => t.name));
+
     let assistantText = '';
     for await (const ev of runAgent({
       provider, model, system, prompt, tools, history,
-      callTool: (n, a) => mcp.callTool(n, a),
+      callTool: (n, a) => {
+        if (!allowed.has(n)) {
+          const why = allowWrites
+            ? 'it is not a connected tool on a server selected for this run'
+            : 'this run is READ-ONLY — write tools are disabled';
+          return Promise.resolve({ text: `Refused: tool "${n}" is not available (${why}). Only the tools listed for this run may be called.`, isError: true });
+        }
+        return mcp.callTool(n, a);
+      },
+      // Used only by the claude-code provider (owns its own MCP loop): the gate
+      // and which servers to scope its --mcp-config to.
+      allowWrites, servers: usedServers,
     })) {
       if (ev.type === 'text' && ev.text) assistantText += (assistantText ? '\n' : '') + ev.text;
       sse(ev.type, ev);
@@ -191,6 +240,14 @@ app.get('/api/agent-stream', async (req, res) => {
     console.log('Memory DB connected (chat schema) — conversation memory enabled');
   } catch (e) {
     console.error('Memory DB unavailable (memory disabled, agent still runs):', e.message);
+  }
+  try {
+    claudeReady = await probeClaudeCli();
+    console.log(claudeReady
+      ? 'Claude Code CLI found — "claude-code" provider available (subscription-billed)'
+      : 'Claude Code CLI not found — "claude-code" provider disabled (install & log in `claude`, or set CLAUDE_CLI_JS)');
+  } catch (e) {
+    console.error('Claude Code probe failed ("claude-code" provider disabled):', e.message);
   }
   app.listen(PORT, () => console.log(`HA Agent Orchestrator on http://localhost:${PORT}`));
 })();

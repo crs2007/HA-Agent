@@ -2,7 +2,10 @@
 
 Host-side service that lets the **Agent Console** (`http://localhost:3001/agents`)
 actually *drive* a BMAD agent and stream its activity live. Provider-agnostic:
-**Anthropic Claude**, **OpenAI**, and **Ollama** (local). Tools reach the system
+**Anthropic Claude**, **OpenAI**, **Google Gemini**, and **Ollama** (local). Each
+non-Claude vendor's models are mapped to Claude's tiers (high≈opus, balanced≈sonnet,
+fast≈haiku), so the console auto-defaults to the vendor's equivalent of the selected
+agent's tier. Tools reach the system
 through an **MCP manager** that connects to the project's `.mcp.json` servers
 (default: `mssql`/Tix, `ha-mcp`, `github`, `proxmox`, `immich`, `tavily`,
 `context7`, `playwright`) and presents their tools as one namespaced catalog
@@ -26,7 +29,7 @@ host too, so the console page (served from `:3001`) connects here at `:3002`.
 ```
 browser ──/agents page (port 3001)──▶ EventSource ──▶ orchestrator (port 3002)
                                                           │
-                                                          ├─ provider: Claude / OpenAI / Ollama
+                                                          ├─ provider: Claude / OpenAI / Gemini / Ollama
                                                           └─ MCP manager ─┬─▶ mssql (Tix task board)
                                                                           ├─▶ ha-mcp (Home Assistant)
                                                                           ├─▶ github
@@ -54,8 +57,16 @@ ORCH_PORT=3002
 # Providers (enable any subset)
 ANTHROPIC_API_KEY=          # https://console.anthropic.com/
 OPENAI_API_KEY=             # https://platform.openai.com/
+GEMINI_API_KEY=             # https://aistudio.google.com/apikey  (GOOGLE_API_KEY also accepted)
+# GEMINI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/  # OpenAI-compat endpoint (default)
 OLLAMA_BASE_URL=http://localhost:11434/v1
 OLLAMA_MODELS=llama3.1:latest   # comma-separated; first is the UI default
+
+# Optional model-list overrides for the cloud vendors (comma-separated, high→fast
+# order). When unset, curated Claude-tier equivalents are used:
+#   OPENAI_MODELS=gpt-4o,gpt-4o-mini
+#   GEMINI_MODELS=gemini-2.5-pro,gemini-2.5-flash,gemini-2.5-flash-lite
+#   ANTHROPIC_MODELS=claude-opus-4-8,claude-sonnet-4-6,claude-haiku-4-5-20251001
 
 # Which .mcp.json servers to connect at startup (comma-separated). Optional —
 # defaults to the full set below. Trim it to cut startup cost / child processes.

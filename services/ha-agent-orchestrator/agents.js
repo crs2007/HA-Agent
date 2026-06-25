@@ -66,7 +66,7 @@ function extractPersona(agentName) {
 // Human-readable hint for each MCP server id, so the system prompt tells the
 // agent what its connected tools can actually reach.
 const SERVER_HINT = {
-  mssql: 'the Tix task board (SQL)',
+  mssql: 'the Tix task board (Microsoft SQL Server / T-SQL)',
   'ha-mcp': 'Home Assistant (entities, states, services, dashboards)',
   'ha-mcp-alternative': 'Home Assistant (alternative)',
   homeassistant: 'Home Assistant Assist',
@@ -93,10 +93,22 @@ function loadSystemPrompt(agentName, { allowWrites, servers = [] } = {}) {
     ? `You have MCP tools reaching: ${servers.map(id => `${id} (${SERVER_HINT[id] || 'tools'})`).join('; ')}. Tool names are namespaced \`server__tool\` — call them by their full name.`
     : 'You have tools available via MCP.';
 
+  // Weak models otherwise emit a JSON tool-call blob into the message text (which
+  // never executes) or invent tools/destructive writes. Pin the contract.
+  const toolDiscipline = ' To use a tool, invoke it through the provider tool-calling interface — never print the call as JSON/text in your reply, as that does NOT execute. Only call tools that exist in the list above; never invent a tool name or fabricate a write/SQL statement. If no listed tool fits, say so in plain language.';
+
+  // When the SQL Server-backed Tix board is in scope, the model otherwise tends
+  // to emit generic/Python-flavored SQL (`IS False`, `LIMIT`, `TRUE`/`FALSE`)
+  // that SQL Server rejects. Pin the dialect explicitly.
+  const sql = servers.includes('mssql')
+    ? '\nThe Tix database is Microsoft SQL Server — write T-SQL, not generic/Python SQL: there are no TRUE/FALSE literals (BIT columns compare with `= 1` / `= 0`, and `IS False` is invalid — use `= 0`), row limits use `SELECT TOP (n) ...` not `LIMIT n`, strings use single quotes, and identifiers may be bracketed `[col]`. Prefer the structured `task_*` tools over raw `execute_query` when one fits.'
+    : '';
+
   return [
     `You are ${name}${title}, an agent in Sharon's Home Assistant BMAD system, operating headless in a web console.`,
     persona ? `\nPersona: ${persona}` : '',
-    `\n${reach} Be concise and factual, briefly state your reasoning, and prefer calling a tool over guessing. ${safety}`,
+    `\n${reach}${toolDiscipline} Be concise and factual, briefly state your reasoning, and prefer calling a tool over guessing. ${safety}`,
+    sql,
   ].join('');
 }
 

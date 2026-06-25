@@ -485,19 +485,27 @@
       ui.classList.remove('hidden');
 
       const aSel = document.getElementById('r-agent');
-      aSel.innerHTML = agents.map(a => `<option value="${esc(a.name)}">${a.icon || '🤖'} ${esc(a.displayName)}</option>`).join('');
+      aSel.innerHTML = agents.map(a => `<option value="${esc(a.name)}" data-tier="${esc(a.model || 'unassigned')}">${a.icon || '🤖'} ${esc(a.displayName)}</option>`).join('');
       aSel.value = 'ha-task-manager';
 
       const pSel = document.getElementById('r-provider');
       const entries = Object.entries(provs);
+      // Ollama runs local models that can't reliably drive tools (they narrate
+      // tool calls as text that never executes) — flag it as chat-only so it's
+      // not mistaken for a real agent runner.
+      const labelFor = (k) => k === 'ollama' ? `${k} (chat-only — unreliable tools)` : k;
       pSel.innerHTML = entries.map(([k, v]) =>
-        `<option value="${k}"${v.configured ? '' : ' disabled'}>${k}${v.configured ? '' : ' (not configured)'}</option>`).join('');
-      // Default to Ollama when it's configured, else the first configured provider.
-      const preferred = provs.ollama && provs.ollama.configured ? 'ollama'
-        : (entries.find(([, v]) => v.configured) || entries[0])[0];
+        `<option value="${k}"${v.configured ? '' : ' disabled'}>${v.configured ? labelFor(k) : k + ' (not configured)'}</option>`).join('');
+      // Prefer a provider with real tool-calling — claude-code (CC Pro) first,
+      // then the API providers; fall back to Ollama only if nothing else is set.
+      const order = ['claude-code', 'anthropic', 'openai', 'gemini', 'ollama'];
+      const preferred = order.find(k => provs[k] && provs[k].configured)
+        || (entries.find(([, v]) => v.configured) || entries[0])[0];
       pSel.value = preferred;
       populateModels();
       pSel.addEventListener('change', populateModels);
+      // The default model also tracks the selected agent's Claude tier.
+      aSel.addEventListener('change', populateModels);
 
       // Memory availability + conversation list
       const health = await fetch(ORCH_BASE + '/api/health').then(r => r.json()).catch(() => ({}));
@@ -561,7 +569,12 @@
     const info = PROVIDERS[document.getElementById('r-provider').value] || { models: [], default: '' };
     const mSel = document.getElementById('r-model');
     mSel.innerHTML = (info.models || []).map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
-    if (info.default) mSel.value = info.default;
+    // Default to the vendor's equivalent of the selected agent's Claude tier.
+    const aSel = document.getElementById('r-agent');
+    const agentTier = (aSel.selectedOptions[0] && aSel.selectedOptions[0].dataset.tier) || 'unassigned';
+    const tierMap = { opus: 'high', sonnet: 'balanced', haiku: 'fast' };
+    const want = info.tiers && info.tiers[tierMap[agentTier] || 'balanced'];
+    mSel.value = want || info.default || (info.models && info.models[0]) || '';
   }
 
   function streamBubble(cls, html) {
@@ -622,6 +635,7 @@
     });
     es.addEventListener('tools', e => { const d = JSON.parse(e.data); streamBubble('text', `<span class="meta-line">🛠 tools: ${d.tools.map(esc).join(', ')}</span>`); });
     es.addEventListener('text', e => { streamBubble('text', esc(JSON.parse(e.data).text)); });
+    es.addEventListener('warning', e => { streamBubble('err', '⚠ ' + esc(JSON.parse(e.data).text)); });
     es.addEventListener('tool_call', e => { const d = JSON.parse(e.data); streamBubble('tool', `<div class="bt-head">→ ${esc(d.name)}</div><div class="mono">${esc(JSON.stringify(d.args))}</div>`); });
     es.addEventListener('tool_result', e => { let r = JSON.parse(e.data).result || ''; if (r.length > 1500) r = r.slice(0, 1500) + '…'; streamBubble('toolres', esc(r)); });
     es.addEventListener('done', e => { const d = JSON.parse(e.data); if (d.note) streamBubble('text', `<span class="meta-line">(${esc(d.note)})</span>`); });

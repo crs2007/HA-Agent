@@ -12,7 +12,7 @@ services:
       - .env                               # gitignored — holds MSSQL_PASSWORD
     environment:
       MSSQL_SERVER:   host.docker.internal
-      MSSQL_PORT:     "1433"           # SQLSERVER2022 static TCP port (IPAll); 1434 is DAC-only
+      MSSQL_PORT:     "1434"           # SQLSERVER2022 IPAll static TCP port (verified listener)
       MSSQL_DATABASE: TaskManager
       MSSQL_USER:     HA_Task_DBAccess
     extra_hosts:
