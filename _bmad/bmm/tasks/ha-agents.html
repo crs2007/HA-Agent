@@ -172,6 +172,8 @@
   }
   .run-row .rname { font-family: 'Consolas','Monaco',monospace; color: var(--text); flex: 1; }
   .run-row .rmeta { color: var(--text-muted); font-size: 12px; }
+  .run-row .rmeta.state-ok { color: #34d399; }
+  .run-row .rmeta.state-warn { color: #fbbf24; }
   .muted { color: var(--text-muted); font-size: 13px; }
 
   .toolbar {
@@ -294,13 +296,16 @@
 
 <!-- Scheduled triggers -->
 <section>
-  <div class="section-title">⏰ Scheduled Triggers <span class="muted">— Reviver health sweep</span></div>
+  <div class="section-title">⏰ Scheduled Triggers <span class="muted">— registered tasks &amp; recent runs (from host :3002)</span></div>
   <div class="runs" id="runs"></div>
 </section>
 
 <script>
   const TERMINAL = new Set(['done', 'dismissed', 'ignored', 'archived']);
   let ROSTER = [];
+  // Host orchestrator (:3002) — only it can query Windows Task Scheduler + read
+  // tools/scheduled/logs (the :3001 portal is a container that can't).
+  const ORCH_BASE = location.protocol + '//' + location.hostname + ':3002';
 
   function el(tag, cls, html) {
     const e = document.createElement(tag);
@@ -320,17 +325,18 @@
 
   async function load() {
     try {
-      const [agents, pipeline, runs] = await Promise.all([
+      const [agents, pipeline, sched] = await Promise.all([
         fetch('/api/agents').then(r => r.json()),
         fetch('/api/pipeline').then(r => r.json()),
-        fetch('/api/scheduled/runs').then(r => r.json()).catch(() => []),
+        // Scheduled tasks come from the host orchestrator (:3002), not the container.
+        fetch(ORCH_BASE + '/api/scheduled/tasks').then(r => r.json()).catch(() => null),
       ]);
       clearError();
       ROSTER = Array.isArray(agents) ? agents : [];
       renderHealth(pipeline.stats || {}, pipeline.tasks || []);
       renderRoster(ROSTER, pipeline.tasks || []);
       renderLanes(ROSTER, pipeline.tasks || []);
-      renderRuns(runs || []);
+      renderScheduled(sched);
       document.getElementById('refresh-note').textContent =
         'Updated ' + new Date().toLocaleTimeString();
     } catch (e) {
@@ -436,22 +442,47 @@
     }
   }
 
-  function renderRuns(runs) {
+  function fmtWhen(s) { return s ? new Date(s).toLocaleString() : '—'; }
+
+  function renderScheduled(sched) {
     const wrap = document.getElementById('runs');
     wrap.innerHTML = '';
-    if (!runs.length) {
+    // sched === null → orchestrator unreachable (it owns this data on the host).
+    if (!sched) {
       wrap.appendChild(el('div', 'muted',
-        'No scheduled-run logs found. The Reviver health sweep writes to ' +
-        'tools/scheduled/logs/ on the Windows host (not visible inside the container).'));
+        'Orchestrator offline (:3002) — start it on the host to see scheduled tasks: ' +
+        'cd services/ha-agent-orchestrator && npm start'));
       return;
     }
-    for (const r of runs) {
-      const when = r.mtime ? new Date(r.mtime).toLocaleString() : '';
-      const kb = r.size != null ? (r.size / 1024).toFixed(1) + ' KB' : '';
+    const tasks = sched.tasks || [], runs = sched.runs || [];
+
+    if (!tasks.length) {
+      wrap.appendChild(el('div', 'muted',
+        'No "HA_Agent" scheduled tasks registered. Install one, e.g. ' +
+        'pwsh -File tools/scheduled/register-watchman-board-task.ps1'));
+    }
+    for (const t of tasks) {
+      const ok = t.lastResult === 0;
+      const resultTxt = (t.lastResult == null) ? '' :
+        (ok ? '✓ ok' : '✗ code ' + t.lastResult);
+      const stateCls = (String(t.state).toLowerCase() === 'ready') ? 'ok' : 'warn';
       wrap.appendChild(el('div', 'run-row',
-        '<span class="rname">' + esc(r.name) + '</span>' +
-        '<span class="rmeta">' + esc(when) + '</span>' +
-        '<span class="rmeta">' + esc(kb) + '</span>'));
+        '<span class="rname">⏰ ' + esc(t.name) + '</span>' +
+        '<span class="rmeta state-' + stateCls + '">' + esc(t.state) + '</span>' +
+        '<span class="rmeta">next: ' + esc(fmtWhen(t.nextRun)) + '</span>' +
+        '<span class="rmeta">last: ' + esc(fmtWhen(t.lastRun)) +
+          (resultTxt ? ' (' + esc(resultTxt) + ')' : '') + '</span>'));
+    }
+
+    if (runs.length) {
+      wrap.appendChild(el('div', 'muted', 'Recent run logs:'));
+      for (const r of runs) {
+        const kb = r.size != null ? (r.size / 1024).toFixed(1) + ' KB' : '';
+        wrap.appendChild(el('div', 'run-row',
+          '<span class="rname">' + esc(r.name) + '</span>' +
+          '<span class="rmeta">' + esc(fmtWhen(r.mtime)) + '</span>' +
+          '<span class="rmeta">' + esc(kb) + '</span>'));
+      }
     }
   }
 
@@ -460,7 +491,6 @@
   setInterval(load, 15000);  // auto-refresh every 15s
 
   // ── Run Agent panel (talks to the host orchestrator on :3002) ──
-  const ORCH_BASE = location.protocol + '//' + location.hostname + ':3002';
   let PROVIDERS = {};
   let es = null;
   let MEMORY_OK = false;

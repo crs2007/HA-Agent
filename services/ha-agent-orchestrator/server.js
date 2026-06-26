@@ -16,12 +16,17 @@
 
 require('dotenv').config();
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const { execFile } = require('child_process');
 const { McpManager } = require('./mcp-manager');
 const { runAgent, filterTools, probeClaudeCli } = require('./providers');
 const { parseRoster, loadSystemPrompt } = require('./agents');
 const db = require('./db');
 
 const PORT = process.env.ORCH_PORT || 3002;
+const SCHED_DIR = path.join(__dirname, '..', '..', 'tools', 'scheduled');
+const SCHED_LOGS = path.join(SCHED_DIR, 'logs');
 
 // Whether the local Claude Code CLI is installed + reachable (subscription-billed
 // provider). Probed once at startup; read by providerStatus(). See claude-cli.js.
@@ -107,6 +112,67 @@ app.get('/api/orch/agents', (req, res) => res.json(parseRoster()));
 
 // Connected MCP servers + per-server tool counts, for the console's server picker.
 app.get('/api/orch/mcp-servers', (req, res) => res.json(mcp.servers));
+
+// ── Scheduled triggers (host-only) ───────────────────────────────────────────
+// The :3001 portal is a Linux container — it can neither query Windows Task
+// Scheduler nor see tools/scheduled/logs/. The orchestrator runs on the host, so
+// it can. Returns the registered `HA_Agent *` tasks (state, next/last run,
+// result), the weekly-gate markers, and recent run-log files.
+// Resolve a PowerShell executable by full path — the orchestrator inherits a
+// trimmed PATH that may not include System32, so a bare `powershell` can fail to
+// spawn (-> empty task list). Prefer explicit full paths.
+function resolvePwsh() {
+  const candidates = [
+    process.env.PWSH_PATH,
+    path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    'C:\\Program Files\\PowerShell\\7\\pwsh.exe',
+  ].filter(Boolean);
+  for (const c of candidates) { try { if (fs.existsSync(c)) return c; } catch { /* next */ } }
+  return 'powershell';
+}
+
+function listScheduledTasks() {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') return resolve([]);
+    const ps = resolvePwsh();
+    // -AsArray is PS7-only; omit it and normalize a single object on the JS side.
+    const script =
+      "$ErrorActionPreference='SilentlyContinue';" +
+      "Get-ScheduledTask | Where-Object { $_.TaskName -like 'HA_Agent*' } | ForEach-Object {" +
+      "  $i = $_ | Get-ScheduledTaskInfo;" +
+      "  [pscustomobject]@{" +
+      "    name=$_.TaskName; state=\"$($_.State)\";" +
+      "    nextRun=$(if($i.NextRunTime){$i.NextRunTime.ToString('o')});" +
+      "    lastRun=$(if($i.LastRunTime -and $i.LastRunTime.Year -gt 1999){$i.LastRunTime.ToString('o')});" +
+      "    lastResult=$i.LastTaskResult" +
+      "  }" +
+      "} | ConvertTo-Json -Depth 3";
+    execFile(ps, ['-NoProfile', '-NonInteractive', '-Command', script],
+      { timeout: 8000, windowsHide: true },
+      (err, stdout) => {
+        if (err || !stdout || !stdout.trim()) return resolve([]);
+        try { const j = JSON.parse(stdout); resolve(Array.isArray(j) ? j : [j]); }
+        catch { resolve([]); }
+      });
+  });
+}
+
+app.get('/api/scheduled/tasks', async (req, res) => {
+  const tasks = await listScheduledTasks();
+  let runs = [], markers = {};
+  try {
+    if (fs.existsSync(SCHED_LOGS)) {
+      const files = fs.readdirSync(SCHED_LOGS);
+      runs = files.filter(f => /\.(log|txt)$/i.test(f))
+        .map(f => { const st = fs.statSync(path.join(SCHED_LOGS, f)); return { name: f, size: st.size, mtime: st.mtime }; })
+        .sort((a, b) => new Date(b.mtime) - new Date(a.mtime)).slice(0, 8);
+      for (const f of files.filter(f => /last-success$/.test(f))) {
+        try { markers[f] = fs.readFileSync(path.join(SCHED_LOGS, f), 'utf8').trim(); } catch { /* skip */ }
+      }
+    }
+  } catch { /* logs dir unreadable — return tasks only */ }
+  res.json({ tasks, runs, markers });
+});
 
 // ── Conversation memory (chat schema) ───────────────────────────────────────
 app.get('/api/conversations', async (req, res) => {
