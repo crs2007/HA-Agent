@@ -72,13 +72,26 @@ if (-not $Force -and -not $DryRun -and (Test-Path $markerFile)) {
 }
 
 # --- Preconditions: surface failures cleanly (don't hang) --------------------
+# This project's ha-mcp authenticates via a secret URL in .mcp.json (its env is
+# empty), so HASS_TOKEN is NOT required here — note it but don't block on it.
 if (-not $env:HASS_TOKEN) {
-    throw "HASS_TOKEN is not set in this environment. The scheduled task must run as a user whose environment defines HASS_TOKEN (the same one Claude Code uses)."
+    Log "Note: HASS_TOKEN not set; relying on .mcp.json MCP auth (ha-mcp uses a secret URL, not an env token)."
 }
-$claude = (Get-Command claude -ErrorAction SilentlyContinue)
-if (-not $claude) {
-    throw "The 'claude' CLI was not found on PATH. Install Claude Code or fix the task's PATH."
+# Resolve the claude CLI: PATH first, then known install locations. Task
+# Scheduler sessions often have a trimmed PATH that omits ~/.local/bin.
+$claudeCmd = (Get-Command claude -ErrorAction SilentlyContinue).Source
+if (-not $claudeCmd) {
+    foreach ($cand in @(
+        (Join-Path $env:USERPROFILE '.local\bin\claude.exe'),
+        (Join-Path $env:APPDATA 'npm\claude.cmd'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\claude\claude.exe')
+    )) { if (Test-Path $cand) { $claudeCmd = $cand; break } }
 }
+if (-not $claudeCmd) {
+    Log "FAILED: 'claude' CLI not found on PATH or in known locations (~/.local/bin, %APPDATA%\npm). Install Claude Code or set its path."
+    throw "The 'claude' CLI was not found."
+}
+Log "Using claude: $claudeCmd"
 
 # --- Build the prompt --------------------------------------------------------
 $prompt = Get-Content -Path $promptFile -Raw
@@ -101,7 +114,7 @@ $claudeArgs = @(
 Push-Location $repoRoot
 try {
     Log "Watchman->board sweep starting (DryRun=$($DryRun.IsPresent), Force=$($Force.IsPresent), Interval=${IntervalDays}d) in $repoRoot"
-    $prompt | & claude @claudeArgs 2>&1 | Tee-Object -FilePath $logFile -Append
+    $prompt | & $claudeCmd @claudeArgs 2>&1 | Tee-Object -FilePath $logFile -Append
     $exit = $LASTEXITCODE
     Log "Watchman->board sweep finished with exit code $exit"
     if ($exit -eq 0 -and -not $DryRun) {
