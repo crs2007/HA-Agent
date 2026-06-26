@@ -36,14 +36,29 @@ $logFile     = Join-Path $logDir "reviver-sweep_$stamp.log"
 if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Path $logDir -Force | Out-Null }
 if (-not (Test-Path $promptFile)) { throw "Prompt file not found: $promptFile" }
 
+function Log($msg) { "[$(Get-Date -Format o)] $msg" | Tee-Object -FilePath $logFile -Append }
+
 # --- Preconditions: surface failures cleanly (don't hang) --------------------
+# This project's ha-mcp authenticates via a secret URL in .mcp.json (its env is
+# empty), so HASS_TOKEN is NOT required here — note it but don't block on it.
 if (-not $env:HASS_TOKEN) {
-    throw "HASS_TOKEN is not set in this environment. The scheduled task must run as a user whose environment defines HASS_TOKEN (the same one Claude Code uses)."
+    Log "Note: HASS_TOKEN not set; relying on .mcp.json MCP auth (ha-mcp uses a secret URL, not an env token)."
 }
-$claude = (Get-Command claude -ErrorAction SilentlyContinue)
-if (-not $claude) {
-    throw "The 'claude' CLI was not found on PATH. Install Claude Code or fix the task's PATH."
+# Resolve the claude CLI: PATH first, then known install locations. Task
+# Scheduler sessions often have a trimmed PATH that omits ~/.local/bin.
+$claudeCmd = (Get-Command claude -ErrorAction SilentlyContinue).Source
+if (-not $claudeCmd) {
+    foreach ($cand in @(
+        (Join-Path $env:USERPROFILE '.local\bin\claude.exe'),
+        (Join-Path $env:APPDATA 'npm\claude.cmd'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\claude\claude.exe')
+    )) { if (Test-Path $cand) { $claudeCmd = $cand; break } }
 }
+if (-not $claudeCmd) {
+    Log "FAILED: 'claude' CLI not found on PATH or in known locations (~/.local/bin, %APPDATA%\npm). Install Claude Code or set its path."
+    throw "The 'claude' CLI was not found."
+}
+Log "Using claude: $claudeCmd"
 
 # --- Build the prompt --------------------------------------------------------
 $prompt = Get-Content -Path $promptFile -Raw
@@ -64,10 +79,10 @@ $claudeArgs = @(
 
 Push-Location $repoRoot
 try {
-    "[$(Get-Date -Format o)] Reviver health sweep starting (DryRun=$($DryRun.IsPresent)) in $repoRoot" | Tee-Object -FilePath $logFile
-    $prompt | & claude @claudeArgs 2>&1 | Tee-Object -FilePath $logFile -Append
+    Log "Reviver health sweep starting (DryRun=$($DryRun.IsPresent)) in $repoRoot"
+    $prompt | & $claudeCmd @claudeArgs 2>&1 | Tee-Object -FilePath $logFile -Append
     $exit = $LASTEXITCODE
-    "[$(Get-Date -Format o)] Reviver health sweep finished with exit code $exit" | Tee-Object -FilePath $logFile -Append
+    Log "Reviver health sweep finished with exit code $exit"
     exit $exit
 }
 finally {
