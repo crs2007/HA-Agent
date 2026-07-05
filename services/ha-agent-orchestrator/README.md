@@ -93,15 +93,45 @@ MSSQL_PASSWORD=
 | GET | `/api/providers` | Which providers are configured + model lists |
 | GET | `/api/orch/agents` | BMAD agent roster (from `config.yaml`) |
 | GET | `/api/orch/mcp-servers` | Connected MCP servers + per-server tool counts (for the picker) |
-| GET | `/api/agent-stream?agent=&provider=&model=&prompt=&write=&memory=&conversation=&servers=` | SSE run |
+| GET | `/api/agent-stream?agent=&provider=&model=&prompt=&write=&memory=&chain=&conversation=&servers=` | SSE run |
 | GET | `/api/conversations` | List stored conversations |
 | GET | `/api/conversations/:id/messages` | Transcript of one conversation |
 | DELETE | `/api/conversations/:id` | Delete a conversation |
+| GET | `/api/runs?limit=` | Recent agent runs with captured outcome metrics + verdicts |
+| POST | `/api/runs/:id/verdict` | Set a 👍/👎 verdict on a run (`{"verdict":"up"\|"down"\|""}`) |
 
 `servers` is a comma-separated list of connected server ids to expose for that
-run (empty → all connected). `agent-stream` SSE events: `meta`, `tools`, `text`,
-`tool_call`, `tool_result`, `done`, `end`, `error`. The `meta` event echoes the
-`conversation` id, `memory` flag, and the `servers` actually used.
+run (empty → all connected). `chain=1` auto-runs handoffs (see below).
+`agent-stream` SSE events: `meta`, `tools`, `text`, `tool_call`, `tool_result`,
+`warning`, `done`, `run`, `handoff`, `end`, `error`. The `meta` event echoes the
+`conversation` id, `memory` flag, and the `servers` actually used; `run` carries
+the `runId` + outcome metrics (tool calls/errors, max-turns, fabricated, tokens)
+for the verdict buttons; `handoff` carries the next agent, the loop verdict, and
+the chain so far.
+
+## Improvement loop (run outcomes + handoffs)
+
+Every run is scored, not just transcribed — turning the chat store into a
+feedback loop:
+
+- **Run-outcome capture.** Each run records its metrics (`tool_calls`,
+  `tool_errors`, `hit_max_turns`, `fabricated`, tokens) to `chat.AgentRuns`; the
+  console shows them with 👍/👎 buttons that write a `verdict`. This is the signal
+  for spotting which agent/provider/prompt actually works.
+- **Agent-to-agent handoffs.** An agent can end its reply with a directive —
+  `HANDOFF → ha-developer: <task>` — to route work to the right specialist
+  (parsed in `handoff.js`). Each hop is recorded in `chat.Handoffs`. With
+  `chain=1` the orchestrator auto-runs the next agent; otherwise it records the
+  handoff and lets Sharon drive the next hop.
+- **Loop detection.** A handoff is refused (and flagged `looped`) on a
+  self-handoff, a ping-pong edge repeated past `MAX_EDGE_REPEAT` (the normal
+  Dev↔Reviewer round-trip is still allowed once), or a chain past
+  `MAX_HANDOFF_DEPTH`. Detection runs even when auto-chaining is off, so a
+  would-be loop is still surfaced.
+- **Golden-task eval.** `tools/scheduled/eval-agents.js` replays read-only golden
+  tasks through this same endpoint nightly and fails if an agent stops calling
+  its expected tools — the regression verifier. Register it with
+  `tools/scheduled/register-eval-task.ps1`.
 
 ## Memory (conversation history)
 
@@ -112,10 +142,11 @@ user/assistant turns from the DB and replays them to the model each request, the
 persists the new turn. Omit `conversation` to start a new one (the id comes back
 in the `meta` event).
 
-Apply the schema once (it's idempotent):
+Apply the schema once (each is idempotent):
 
 ```bash
-node tools/database/run-sql.js 10_chat_memory.sql   # with MSSQL_* env set
+node tools/database/run-sql.js 10_chat_memory.sql          # conversations + messages
+node tools/database/run-sql.js 11_agent_runs_handoffs.sql  # run outcomes + handoffs
 ```
 
 If the chat DB is unreachable, `/api/health` reports `memory:false`, the UI
@@ -143,3 +174,4 @@ ownership-chained `chat.usp_*` procedures (granted to `TaskAppRole`).
 - `mcp-manager.js` — connects the curated `.mcp.json` servers, namespaces + routes tools
 - `mcp-client.js` — minimal stdio JSON-RPC MCP client (one per server)
 - `agents.js` — roster + console system-prompt builder
+- `handoff.js` — parse `HANDOFF →` directives + loop detection (`node --test` covers it)

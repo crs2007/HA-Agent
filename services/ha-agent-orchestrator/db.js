@@ -92,7 +92,67 @@ async function deleteConversation(conversationId) {
     .execute('chat.usp_Conversation_Delete');
 }
 
+// ── Run-outcome capture + handoffs (the agent-improvement loop) ──────────────
+// All best-effort: a missing proc (schema 11 not yet applied) or a down DB must
+// never break a run, so callers wrap these in try/catch and ignore null returns.
+
+// Records one agent run's outcome metrics; returns its run_id (for the 👍/👎
+// verdict button) or null if memory is unavailable.
+async function recordRun(r) {
+  if (!available) return null;
+  const res = await pool.request()
+    .input('conversation_id', sql.UniqueIdentifier,  r.conversationId || null)
+    .input('chain_id',        sql.UniqueIdentifier,  r.chainId || null)
+    .input('agent',           sql.NVarChar(60),      r.agent)
+    .input('provider',        sql.NVarChar(20),      r.provider)
+    .input('model',           sql.NVarChar(80),      r.model)
+    .input('mode',            sql.NVarChar(10),      r.mode || 'read-only')
+    .input('servers',         sql.NVarChar(400),     (r.servers || []).join(',') || null)
+    .input('prompt',          sql.NVarChar(sql.MAX), r.prompt ?? null)
+    .input('tool_calls',      sql.Int,               r.toolCalls || 0)
+    .input('tool_errors',     sql.Int,               r.toolErrors || 0)
+    .input('hit_max_turns',   sql.Bit,               r.hitMaxTurns ? 1 : 0)
+    .input('fabricated',      sql.Bit,               r.fabricated ? 1 : 0)
+    .input('input_tokens',    sql.Int,               r.inputTokens ?? null)
+    .input('output_tokens',   sql.Int,               r.outputTokens ?? null)
+    .input('note',            sql.NVarChar(200),     r.note ?? null)
+    .execute('chat.usp_Run_Record');
+  return res.recordset[0]?.run_id || null;
+}
+
+async function setVerdict(runId, verdict) {
+  if (!available) return false;
+  const res = await pool.request()
+    .input('run_id',  sql.UniqueIdentifier, runId)
+    .input('verdict', sql.NVarChar(10),     verdict || '')
+    .execute('chat.usp_Run_SetVerdict');
+  return (res.recordset[0]?.updated || 0) > 0;
+}
+
+async function listRuns(limit = 50) {
+  if (!available) return [];
+  const res = await pool.request()
+    .input('limit', sql.Int, limit)
+    .execute('chat.usp_Run_List');
+  return res.recordset;
+}
+
+async function recordHandoff(h) {
+  if (!available) return null;
+  const res = await pool.request()
+    .input('chain_id',   sql.UniqueIdentifier,  h.chainId)
+    .input('from_agent', sql.NVarChar(60),      h.from)
+    .input('to_agent',   sql.NVarChar(60),      h.to)
+    .input('task',       sql.NVarChar(sql.MAX), h.task ?? null)
+    .input('looped',     sql.Bit,               h.looped ? 1 : 0)
+    .input('reason',     sql.NVarChar(300),     h.reason ?? null)
+    .input('run_id',     sql.UniqueIdentifier,  h.runId || null)
+    .execute('chat.usp_Handoff_Record');
+  return res.recordset[0]?.seq ?? null;
+}
+
 module.exports = {
   init, isAvailable, createConversation, addMessage,
   getHistory, getMessages, listConversations, deleteConversation,
+  recordRun, setVerdict, listRuns, recordHandoff,
 };

@@ -70,6 +70,32 @@ pwsh -File tools/scheduled/watchman-board-sweep.ps1 -Force
 pwsh -File tools/scheduled/register-watchman-board-task.ps1 -Remove
 ```
 
+## Agent golden-task eval (regression verifier)
+
+A **nightly** read-only loop that replays a fixed set of golden tasks
+(`golden-tasks.json`) through the live orchestrator's `/api/agent-stream` and
+fails if an agent stops calling its expected tools — the verifier half of the
+agent-improvement loop. It mutates nothing (every task runs `write=0 chain=0`);
+results land in `logs/eval-agents-*.log` and the exit code is non-zero on any
+failure. Requires the orchestrator running on the host (`:3002`).
+
+| File | Purpose |
+|------|---------|
+| `golden-tasks.json` | The golden task set: prompt + `expectAnyTool` per agent |
+| `eval-agents.js` | Runner — replays tasks over SSE, checks tool-calls, writes the log |
+| `register-eval-task.ps1` | Installs/removes the daily-03:00 Windows Scheduled Task |
+
+```powershell
+# Run it now (orchestrator must be up on :3002):
+node tools/scheduled/eval-agents.js
+
+# Install the nightly-03:00 trigger:
+pwsh -File tools/scheduled/register-eval-task.ps1
+
+# Remove it later:
+pwsh -File tools/scheduled/register-eval-task.ps1 -Remove
+```
+
 ## Requirements / notes
 
 - **`HASS_TOKEN`** must be set as a *user* environment variable (the same one Claude Code

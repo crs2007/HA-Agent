@@ -18,10 +18,12 @@ require('dotenv').config();
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { McpManager } = require('./mcp-manager');
 const { runAgent, filterTools, probeClaudeCli } = require('./providers');
 const { parseRoster, loadSystemPrompt } = require('./agents');
+const { parseHandoff, checkHandoff, MAX_HANDOFF_DEPTH } = require('./handoff');
 const db = require('./db');
 
 const PORT = process.env.ORCH_PORT || 3002;
@@ -193,6 +195,25 @@ app.delete('/api/conversations/:id', async (req, res) => {
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ── Run outcomes (the improvement loop) ──────────────────────────────────────
+// Recent runs with their captured metrics + 👍/👎 verdicts, and a verdict-setter
+// the console calls from the thumbs buttons.
+app.get('/api/runs', async (req, res) => {
+  if (!db.isAvailable()) return res.status(503).json({ error: 'memory DB unavailable' });
+  try { res.json(await db.listRuns(Number(req.query.limit) || 50)); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/runs/:id/verdict', async (req, res) => {
+  if (!db.isAvailable()) return res.status(503).json({ error: 'memory DB unavailable' });
+  const verdict = (req.body && req.body.verdict) || '';
+  if (verdict && verdict !== 'up' && verdict !== 'down') {
+    return res.status(400).json({ error: "verdict must be 'up', 'down', or '' to clear" });
+  }
+  try { res.json({ ok: await db.setVerdict(req.params.id, verdict) }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.get('/api/agent-stream', async (req, res) => {
   const agent = req.query.agent || 'ha-task-manager';
   const provider = req.query.provider || 'ollama';
@@ -221,63 +242,118 @@ app.get('/api/agent-stream', async (req, res) => {
     res.write(`data: ${JSON.stringify(data)}\n\n`);
   };
 
+  // Auto-chain handoffs: when on, a HANDOFF directive is run automatically (until
+  // a loop is detected or the depth cap is hit). When off, the handoff is still
+  // parsed, recorded, and surfaced — but Sharon drives the next hop.
+  const chainHandoffs = req.query.chain === '1';
+
   try {
     if (!mcpReady) { sse('error', { error: 'MCP not ready' }); return res.end(); }
 
-    // Load (or create) the conversation and its replay history.
-    let history = [];
-    if (memory) {
-      if (!conversationId) {
-        const title = prompt.slice(0, 80);
-        const conv = await db.createConversation({ agent, provider, model, title });
-        conversationId = conv.conversation_id;
-      } else {
-        history = await db.getHistory(conversationId);
-      }
-      await db.addMessage({ conversationId, role: 'user', content: prompt });
+    if (memory && !conversationId) {
+      const conv = await db.createConversation({ agent, provider, model, title: prompt.slice(0, 80) });
+      conversationId = conv.conversation_id;
     }
+    // One id ties every run + handoff of this thread together (= conversation_id
+    // when memory is on, else an ephemeral id just for this connection's chain).
+    const chainId = conversationId || crypto.randomUUID();
 
+    // Tools + the security gate are computed once and shared across every hop.
     const usedServers = selectedServers.length ? selectedServers : mcp.readyIds;
-    sse('meta', {
-      agent, provider, model,
-      mode: allowWrites ? 'write' : 'read-only',
-      memory, conversation: conversationId,
-      servers: usedServers,
-    });
-
     const tools = filterTools(mcp.toolsForServers(selectedServers), allowWrites);
-    sse('tools', { tools: tools.map(t => t.name) });
-    const system = loadSystemPrompt(agent, { allowWrites, servers: usedServers });
-
     // SECURITY GATE: mcp.callTool() will execute ANY connected tool by name —
     // filterTools() only controls what's advertised. A model (or a prompt
     // injection) can name a write tool that was hidden in read-only mode, or a
     // tool on a server not selected for this run. Enforce the filtered set at
     // execution time, not just advertisement time.
     const allowed = new Set(tools.map(t => t.name));
+    const callTool = (n, a) => {
+      if (!allowed.has(n)) {
+        const why = allowWrites
+          ? 'it is not a connected tool on a server selected for this run'
+          : 'this run is READ-ONLY — write tools are disabled';
+        return Promise.resolve({ text: `Refused: tool "${n}" is not available (${why}). Only the tools listed for this run may be called.`, isError: true });
+      }
+      return mcp.callTool(n, a);
+    };
 
-    let assistantText = '';
-    for await (const ev of runAgent({
-      provider, model, system, prompt, tools, history,
-      callTool: (n, a) => {
-        if (!allowed.has(n)) {
-          const why = allowWrites
-            ? 'it is not a connected tool on a server selected for this run'
-            : 'this run is READ-ONLY — write tools are disabled';
-          return Promise.resolve({ text: `Refused: tool "${n}" is not available (${why}). Only the tools listed for this run may be called.`, isError: true });
-        }
-        return mcp.callTool(n, a);
-      },
-      // Used only by the claude-code provider (owns its own MCP loop): the gate
-      // and which servers to scope its --mcp-config to.
-      allowWrites, servers: usedServers,
-    })) {
-      if (ev.type === 'text' && ev.text) assistantText += (assistantText ? '\n' : '') + ev.text;
-      sse(ev.type, ev);
-    }
+    // Run one agent turn: stream its events, capture outcome metrics, persist the
+    // run row, and emit a `run` event (carries run_id for the 👍/👎 verdict).
+    const runOneAgent = async (curAgent, curPrompt) => {
+      let history = [];
+      if (memory) {
+        history = await db.getHistory(conversationId);
+        await db.addMessage({ conversationId, role: 'user', content: curPrompt });
+      }
+      sse('meta', {
+        agent: curAgent, provider, model,
+        mode: allowWrites ? 'write' : 'read-only',
+        memory, conversation: conversationId, servers: usedServers,
+      });
+      const system = loadSystemPrompt(curAgent, { allowWrites, servers: usedServers, provider });
+      sse('tools', { tools: tools.map(t => t.name) });
 
-    if (memory && assistantText) {
-      await db.addMessage({ conversationId, role: 'assistant', content: assistantText, provider, model });
+      let assistantText = '', toolCalls = 0, toolErrors = 0, hitMax = false, fabricated = false, usage = null;
+      for await (const ev of runAgent({
+        provider, model, system, prompt: curPrompt, tools, history, callTool,
+        // Used only by the claude-code provider (owns its own MCP loop): the gate
+        // and which servers to scope its --mcp-config to.
+        allowWrites, servers: usedServers,
+      })) {
+        if (ev.type === 'tool_call') toolCalls++;
+        else if (ev.type === 'tool_result' && ev.isError) toolErrors++;
+        else if (ev.type === 'warning') fabricated = true;
+        else if (ev.type === 'done') { usage = ev.usage; if (ev.note === 'max turns reached') hitMax = true; }
+        else if (ev.type === 'text' && ev.text) assistantText += (assistantText ? '\n' : '') + ev.text;
+        sse(ev.type, ev);
+      }
+
+      if (memory && assistantText) {
+        await db.addMessage({ conversationId, role: 'assistant', content: assistantText, provider, model });
+      }
+
+      // Normalize token usage across providers (anthropic: input/output_tokens;
+      // openai-compatible: prompt/completion_tokens; claude-code: input/output).
+      const inputTokens  = usage ? (usage.input_tokens  ?? usage.prompt_tokens     ?? null) : null;
+      const outputTokens = usage ? (usage.output_tokens ?? usage.completion_tokens ?? null) : null;
+      let runId = null;
+      try {
+        runId = await db.recordRun({
+          conversationId, chainId, agent: curAgent, provider, model,
+          mode: allowWrites ? 'write' : 'read-only', servers: usedServers, prompt: curPrompt,
+          toolCalls, toolErrors, hitMaxTurns: hitMax, fabricated, inputTokens, outputTokens,
+          note: hitMax ? 'max turns reached' : null,
+        });
+      } catch (e) { console.warn('[recordRun] outcome not persisted (schema 11 missing / DB down?):', e.message); }
+      sse('run', { runId, agent: curAgent, toolCalls, toolErrors, hitMaxTurns: hitMax, fabricated, inputTokens, outputTokens });
+      return assistantText;
+    };
+
+    // Handoff loop: run the agent, follow a HANDOFF directive to the next agent,
+    // stop on a detected loop (or when auto-chaining is off). The bound is a
+    // backstop; checkHandoff() already caps depth and catches ping-pong cycles.
+    let curAgent = agent, curPrompt = prompt;
+    const agentChain = [agent];
+    for (let hop = 0; hop <= MAX_HANDOFF_DEPTH; hop++) {
+      const assistantText = await runOneAgent(curAgent, curPrompt);
+      const h = parseHandoff(assistantText);
+      if (!h) break;
+
+      const check = checkHandoff(agentChain, h.to);
+      try {
+        await db.recordHandoff({ chainId, from: curAgent, to: h.to, task: h.task, looped: check.looped, reason: check.reason });
+      } catch { /* best-effort */ }
+      sse('handoff', {
+        from: curAgent, to: h.to, task: h.task,
+        ok: check.ok, looped: check.looped, reason: check.reason,
+        chain: agentChain.concat(h.to),
+        willContinue: chainHandoffs && check.ok,
+      });
+
+      if (!check.ok) break;          // loop / depth cap — stop and surface it
+      if (!chainHandoffs) break;     // recorded; Sharon drives the next hop
+      agentChain.push(h.to);
+      curAgent = h.to; curPrompt = h.task;
     }
     sse('end', {});
   } catch (e) {

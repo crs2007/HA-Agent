@@ -111,7 +111,7 @@ async function* runAnthropic({ model, system, prompt, tools, callTool, history =
       let out;
       try { out = await callTool(tu.name, tu.input); }
       catch (e) { out = { text: 'Error: ' + e.message, isError: true }; }
-      yield { type: 'tool_result', id: tu.id, name: tu.name, result: out.text };
+      yield { type: 'tool_result', id: tu.id, name: tu.name, result: out.text, isError: !!out.isError };
       results.push({ type: 'tool_result', tool_use_id: tu.id, content: out.text, is_error: out.isError });
     }
     messages.push({ role: 'user', content: results });
@@ -167,7 +167,7 @@ async function* runOpenAICompatible({ provider, model, system, prompt, tools, ca
       let out;
       try { out = await callTool(call.function.name, args); }
       catch (e) { out = { text: 'Error: ' + e.message, isError: true }; }
-      yield { type: 'tool_result', id: call.id, name: call.function.name, result: out.text };
+      yield { type: 'tool_result', id: call.id, name: call.function.name, result: out.text, isError: !!out.isError };
       messages.push({ role: 'tool', tool_call_id: call.id, content: out.text });
     }
   }
