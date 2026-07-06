@@ -110,7 +110,10 @@ async function warmUp(agent) {
     + `&write=0&memory=0&chain=0&servers=ha-mcp`
     + `&prompt=${encodeURIComponent('Warm-up only: call ha_search_entities once with query "light", then stop.')}`;
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), 90000);
+  // Generous: this drain also triggers the orchestrator's warm-pool one-time
+  // MCP handshake (CLAUDE_CODE_WARM), which polls until ha-mcp connects (up to
+  // ~150s) so later scored runs reuse an already-hot connection.
+  const timer = setTimeout(() => ac.abort(), 210000);
   try {
     const resp = await fetch(url, { headers: { Accept: 'text/event-stream' }, signal: ac.signal });
     if (resp.ok) { const rd = resp.body.getReader(); for (;;) { const { done } = await rd.read(); if (done) break; } }

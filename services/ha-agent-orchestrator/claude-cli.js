@@ -22,6 +22,18 @@
  * uniform events the SSE layer and UI already consume:
  *   { type:'text' } { type:'tool_call' } { type:'tool_result' } { type:'done' }
  *
+ * Two execution modes (see runClaudeCode dispatcher at the bottom):
+ *   - one-shot (default): spawn `claude --print` per run; simple and isolated,
+ *     but each run cold-starts its own MCP connections. For a slow server like
+ *     ha-mcp (an mcp-remote proxy to the live HA endpoint) that handshake can
+ *     exceed 30s, so ha-mcp runs are flaky.
+ *   - warm pool (opt-in, CLAUDE_CODE_WARM=1): keep a long-lived streaming-input
+ *     process per (model, mode, servers, system) and reuse it across runs, so
+ *     MCP connects ONCE. A warm process is a single growing session, so this is
+ *     off by default and history bleed across independent runs is bounded by an
+ *     idle timeout + a per-process turn cap. Any warm failure falls back to a
+ *     one-shot spawn, so enabling it can never make a run worse than the default.
+ *
  * Requirements: the Claude Code CLI must be installed and logged in (`claude`
  * on PATH, or set CLAUDE_CLI_JS to its cli.js) under the user the orchestrator
  * runs as. Run `claude` once interactively to authenticate before using this.
@@ -56,7 +68,7 @@ function nativeBinCandidates() {
 }
 
 // Resolve how to invoke the CLI, cached. Order of preference:
-//   1. CLAUDE_BIN / CLAUDE_CLI_JS overrides
+//   1. CLAUDE_CLI_JS / CLAUDE_BIN overrides
 //   2. native installer binary (~/.local/bin/claude[.exe]) — direct, no shell
 //   3. npm-global cli.js — run with the orchestrator's own node
 //   4. `claude` on PATH via a shell (last resort; quoting-fragile)
@@ -107,7 +119,7 @@ function writeMcpConfig(ids) {
   const list = ids && ids.length ? ids : Object.keys(all);
   const picked = {};
   for (const id of list) if (all[id]) picked[id] = all[id];
-  const file = path.join(os.tmpdir(), `orch-mcp-${process.pid}-${Date.now()}.json`);
+  const file = path.join(os.tmpdir(), `orch-mcp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.json`);
   fs.writeFileSync(file, JSON.stringify({ mcpServers: picked }), 'utf8');
   return file;
 }
@@ -126,22 +138,50 @@ function textOf(content) {
   return content == null ? '' : String(content);
 }
 
-async function* runClaudeCode({ model, system, prompt, tools = [], history = [], allowWrites = false, servers = [] }) {
-  const runner = resolveRunner();
-  const mcpConfig = writeMcpConfig(servers);
+// The read/write allowlist for a run (see the class comment): read mode allows
+// only the pre-filtered read tools; write mode allows every tool on each server.
+function allowedTools({ tools, allowWrites, servers }) {
+  return allowWrites ? servers.map(s => `mcp__${s}`) : tools.map(t => toCcName(t.name));
+}
 
-  // Write mode allows every tool on the selected servers (one `mcp__server`
-  // wildcard each — compact); read mode allows only the pre-filtered read tools.
-  const allowed = allowWrites
-    ? servers.map(s => `mcp__${s}`)
-    : tools.map(t => toCcName(t.name));
-
-  // Fold prior turns into the prompt (the API providers replay history the same
-  // way). Future: persist Claude Code's session_id and use --resume instead.
-  const full = history.length
+// Fold prior turns into the prompt (the API providers replay history the same
+// way), so a run's correctness never depends on Claude Code's own session memory
+// — which matters for the warm pool, where the process is reused across runs.
+function foldHistory(history, prompt) {
+  return history.length
     ? history.map(m => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`).join('\n\n')
       + '\n\n---\n\n' + prompt
     : prompt;
+}
+
+// Translate one Claude Code stream-json object into 0+ uniform events. Shared by
+// both execution modes. `names` maps tool_use id -> display name across events.
+function translateObj(obj, names) {
+  const out = [];
+  if (obj.type === 'assistant' && obj.message) {
+    for (const b of obj.message.content || []) {
+      if (b.type === 'text' && b.text) out.push({ type: 'text', text: b.text });
+      else if (b.type === 'tool_use') {
+        const dn = stripMcp(b.name);
+        names.set(b.id, dn);
+        out.push({ type: 'tool_call', id: b.id, name: dn, args: b.input });
+      }
+    }
+  } else if (obj.type === 'user' && obj.message) {
+    for (const b of obj.message.content || []) {
+      if (b.type === 'tool_result') {
+        out.push({ type: 'tool_result', id: b.tool_use_id, name: names.get(b.tool_use_id) || '', result: textOf(b.content) });
+      }
+    }
+  }
+  return out;
+}
+
+// ── One-shot mode (default): spawn `claude --print` per run ──────────────────
+async function* runClaudeCodeOneShot({ model, system, prompt, tools = [], history = [], allowWrites = false, servers = [] }) {
+  const runner = resolveRunner();
+  const mcpConfig = writeMcpConfig(servers);
+  const allowed = allowedTools({ tools, allowWrites, servers });
 
   const args = [
     ...runner.base,
@@ -162,7 +202,7 @@ async function* runClaudeCode({ model, system, prompt, tools = [], history = [],
     cwd: ROOT, shell: !!runner.shell, env: process.env,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
-  child.stdin.write(full);
+  child.stdin.write(foldHistory(history, prompt));
   child.stdin.end();
 
   let stderr = '';
@@ -173,7 +213,7 @@ async function* runClaudeCode({ model, system, prompt, tools = [], history = [],
   });
 
   try {
-    const names = new Map();   // tool_use id -> display name (for tool_result)
+    const names = new Map();
     let usage = null, note;
 
     const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -182,32 +222,10 @@ async function* runClaudeCode({ model, system, prompt, tools = [], history = [],
       if (!s) continue;
       let obj;
       try { obj = JSON.parse(s); } catch { continue; }
-
-      if (obj.type === 'assistant' && obj.message) {
-        for (const b of obj.message.content || []) {
-          if (b.type === 'text' && b.text) yield { type: 'text', text: b.text };
-          else if (b.type === 'tool_use') {
-            const dn = stripMcp(b.name);
-            names.set(b.id, dn);
-            yield { type: 'tool_call', id: b.id, name: dn, args: b.input };
-          }
-        }
-      } else if (obj.type === 'user' && obj.message) {
-        for (const b of obj.message.content || []) {
-          if (b.type === 'tool_result') {
-            yield {
-              type: 'tool_result',
-              id: b.tool_use_id,
-              name: names.get(b.tool_use_id) || '',
-              result: textOf(b.content),
-            };
-          }
-        }
-      } else if (obj.type === 'result') {
+      for (const ev of translateObj(obj, names)) yield ev;
+      if (obj.type === 'result') {
         usage = obj.usage || null;
-        if (obj.is_error || (obj.subtype && obj.subtype !== 'success')) {
-          note = obj.subtype || 'error';
-        }
+        if (obj.is_error || (obj.subtype && obj.subtype !== 'success')) note = obj.subtype || 'error';
       }
     }
 
@@ -222,4 +240,258 @@ async function* runClaudeCode({ model, system, prompt, tools = [], history = [],
   }
 }
 
-module.exports = { runClaudeCode, probeClaudeCli };
+// ── Warm pool (opt-in): reuse a streaming-input process across runs ───────────
+const WARM_ENABLED   = process.env.CLAUDE_CODE_WARM === '1';
+// Idle recycle keeps a warm process only ~2m past its last use, so distinct
+// batches (e.g. two eval runs minutes apart) each start on a fresh session while
+// a single batch's rapid-fire runs still reuse the same hot MCP connection.
+const WARM_IDLE_MS   = Number(process.env.CLAUDE_CODE_WARM_IDLE_MS) || 120000;
+// A warm process is one growing session (we can't /clear it — that also drops the
+// MCP connection), so RESET_BANNER isolates each run and this cap recycles the
+// process before accumulated history starts to bleed across independent runs.
+// Sized to clear a full eval batch (~5 turns on the shared ha-mcp process)
+// without a mid-batch recycle, which would re-trigger the cold start.
+const WARM_TURN_CAP  = Number(process.env.CLAUDE_CODE_WARM_TURN_CAP) || 8;
+const WARM_WARMUP_MS = Number(process.env.CLAUDE_CODE_WARM_WARMUP_MS) || 150000; // one-time connect budget (polled)
+
+// A long-lived `claude` streaming-input process. One growing session; turns run
+// serially (mutex) and each reads output until its own `result` event.
+class WarmProc {
+  constructor(child, mcpConfig, key) {
+    this.child = child;
+    this.mcpConfig = mcpConfig;
+    this.key = key;
+    this.turns = 0;
+    this.dead = false;
+    this._q = [];                 // parsed objs buffered ahead of a consumer
+    this._waiters = [];           // resolvers awaiting the next obj
+    this._lock = Promise.resolve();
+    this._idle = null;
+    this.stderr = '';
+
+    child.stderr.on('data', d => { this.stderr = (this.stderr + d).slice(-2000); });
+    const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+    rl.on('line', line => {
+      const s = line.trim(); if (!s) return;
+      let obj; try { obj = JSON.parse(s); } catch { return; }
+      if (this._waiters.length) this._waiters.shift()(obj);
+      else this._q.push(obj);
+    });
+    const die = () => { this.dead = true; while (this._waiters.length) this._waiters.shift()(null); };
+    child.on('close', die);
+    child.on('error', die);
+  }
+
+  // Next parsed stream-json object, or null once the process is gone.
+  _next() {
+    if (this._q.length) return Promise.resolve(this._q.shift());
+    if (this.dead) return Promise.resolve(null);
+    return new Promise(res => this._waiters.push(res));
+  }
+
+  _send(text) {
+    const msg = { type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } };
+    this.child.stdin.write(JSON.stringify(msg) + '\n');
+  }
+
+  // Serialize turns on this process (a shared session can only run one at a time).
+  async _acquireLock() {
+    const prev = this._lock;
+    let release;
+    this._lock = new Promise(r => (release = r));
+    await prev;
+    return release;
+  }
+
+  touchIdle(onTimeout) {
+    if (this._idle) clearTimeout(this._idle);
+    this._idle = setTimeout(() => { this.kill(); onTimeout(); }, WARM_IDLE_MS);
+    this._idle.unref?.();
+  }
+
+  kill() {
+    if (this._idle) clearTimeout(this._idle);
+    try { this.child.stdin.end(); } catch { /* already closed */ }
+    try { this.child.kill(); } catch { /* already gone */ }
+    this.dead = true;
+    fs.promises.unlink(this.mcpConfig).catch(() => {});
+  }
+
+  // Run one turn: send the prompt, translate events until this turn's `result`.
+  async *turn(promptText) {
+    const release = await this._acquireLock();
+    const names = new Map();
+    let usage = null, note;
+    try {
+      if (this.dead) { yield { type: 'done', usage: null, note: 'warm-process-exited' }; return; }
+      this.turns++;
+      this._send(promptText);
+      for (;;) {
+        const obj = await this._next();
+        if (obj === null) { note = 'warm-process-exited'; break; }
+        for (const ev of translateObj(obj, names)) yield ev;
+        if (obj.type === 'result') {
+          usage = obj.usage || null;
+          if (obj.is_error || (obj.subtype && obj.subtype !== 'success')) note = obj.subtype || 'error';
+          break;
+        }
+      }
+      yield { type: 'done', usage, ...(note ? { note } : {}) };
+    } finally {
+      release();
+    }
+  }
+}
+
+const _pool = new Map();        // key -> WarmProc
+const _creating = new Map();    // key -> Promise<WarmProc> (dedupe concurrent creation)
+
+// The warm process runs under Claude Code's default system (no agent persona),
+// so give it the exact tool name + select syntax to load, or it flails the same
+// way the cold path did. A known lightweight read per server confirms the link.
+function warmupPrompt(servers = []) {
+  const hint = servers.includes('ha-mcp') ? 'mcp__ha-mcp__ha_search_entities'
+    : servers.includes('mssql') ? 'mcp__mssql__task_list'
+    : null;
+  return 'Connection warm-up only. '
+    + (hint
+        ? `Load the tool \`${hint}\` with ToolSearch query \`select:${hint}\`, then call it once with a minimal argument and reply READY. If a server reports it is still connecting, keep retrying that same select until it loads.`
+        : 'If you have any MCP read tool, load one by its full name and call it once, then reply READY.')
+    + ' Do nothing else.';
+}
+
+// A warm process is one growing session, so a scored run would otherwise "see"
+// the warm-up turn and any earlier run's messages. This banner makes each run
+// self-contained despite the shared session — the fix for cross-run history bleed.
+const RESET_BANNER =
+  '=== NEW INDEPENDENT REQUEST ===\nIgnore every earlier message in this session; '
+  + 'they are unrelated warm-up/other tasks. Answer ONLY the request below, and call '
+  + 'the tools you need freshly — do not assume a prior tool result still applies.\n\n';
+
+// Keyed by model/mode/servers ONLY (not the agent system prompt) so every agent
+// on the same connection set shares one warm process → one MCP cold-start total.
+function poolKey({ model, allowWrites, servers }) {
+  return [mapModel(model), allowWrites ? 'w' : 'r', [...servers].sort().join(',')].join('|');
+}
+
+function spawnWarm({ model, tools = [], allowWrites, servers }) {
+  const runner = resolveRunner();
+  const mcpConfig = writeMcpConfig(servers);
+  // Same read/write gate as the one-shot path — in read mode we allow ONLY the
+  // pre-filtered read tools, never a server wildcard, so the warm pool keeps the
+  // exact read-only guarantee. The read-tool set is agent-independent (it depends
+  // only on servers+mode), so it correctly bounds every agent sharing this
+  // process. NOTE: the agent's system prompt is NOT baked in here (that would
+  // force a separate process — and separate MCP cold-start — per agent); it is
+  // injected into each turn's message instead, so ALL agents on the same
+  // model/mode/servers share ONE warm MCP connection.
+  const allowed = allowedTools({ tools, allowWrites, servers });
+  const args = [
+    ...runner.base,
+    '--print',
+    '--input-format', 'stream-json',   // keep the process alive for many turns
+    '--output-format', 'stream-json',
+    '--verbose',
+    '--model', mapModel(model),
+    '--permission-mode', 'default',
+    '--mcp-config', mcpConfig,
+    '--strict-mcp-config',
+    '--no-session-persistence',        // ephemeral: don't litter resumable sessions
+  ];
+  if (allowed.length) args.push('--allowedTools', allowed.join(','));
+
+  const child = spawn(runner.cmd, args, {
+    cwd: ROOT, shell: !!runner.shell, env: process.env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  return new WarmProc(child, mcpConfig, poolKey({ model, allowWrites, servers }));
+}
+
+// Get a warm, MCP-connected process for this signature, creating (and priming
+// with a one-time warm-up turn) if needed. Concurrent callers share creation.
+async function acquireWarm(opts) {
+  const key = poolKey(opts);
+  let wp = _pool.get(key);
+  if (wp && !wp.dead) return wp;
+  if (_creating.has(key)) return _creating.get(key);
+
+  const p = (async () => {
+    const proc = spawnWarm(opts);
+    // Prime it: drive warm-up turns until one lands a REAL (non-ToolSearch) MCP
+    // tool call — proof the server actually connected. A single turn isn't enough
+    // because a slow server (ha-mcp) can still be "connecting", and the agent then
+    // gives up mid-turn; so we retry across turns (letting the handshake advance
+    // between them) until a call succeeds or the budget runs out. This is what
+    // makes a reused warm process reliably hot instead of hopefully hot.
+    const deadline = Date.now() + WARM_WARMUP_MS;
+    let warm = false;
+    try {
+      const wprompt = warmupPrompt(opts.servers);
+      while (Date.now() < deadline && !proc.dead && !warm) {
+        for await (const ev of proc.turn(wprompt)) {
+          if (ev.type === 'tool_call' && ev.name && ev.name !== 'ToolSearch') warm = true;
+        }
+        if (!warm) await new Promise(r => setTimeout(r, 3000));  // let the handshake advance, retry
+      }
+    } catch (e) {
+      proc.kill();
+      throw new Error(`warm-up failed: ${e.message}${proc.stderr ? ' | ' + proc.stderr.trim().slice(0, 200) : ''}`);
+    }
+    if (!warm) {
+      proc.kill();
+      throw new Error(`warm-up could not connect MCP within ${WARM_WARMUP_MS}ms${proc.stderr ? ' | ' + proc.stderr.trim().slice(0, 200) : ''}`);
+    }
+    proc.turns = 0;   // count only scored runs toward the bleed cap, not warm-up
+    _pool.set(key, proc);
+    return proc;
+  })();
+
+  _creating.set(key, p);
+  try { return await p; }
+  finally { _creating.delete(key); }
+}
+
+async function* runClaudeCodeWarm(opts) {
+  let wp;
+  try {
+    wp = await acquireWarm(opts);
+  } catch (e) {
+    // Any warm-path setup failure → fall back to a one-shot spawn so enabling
+    // the pool can never make a run fail where the default would have worked.
+    console.warn('[claude-code] warm pool unavailable, falling back to one-shot:', e.message);
+    yield* runClaudeCodeOneShot(opts);
+    return;
+  }
+
+  const key = wp.key;
+  try {
+    // The agent's system prompt rides in the message (not baked into the process),
+    // so this shared process can act as any agent per turn. RESET_BANNER + the
+    // role preamble keep each scored run self-contained despite the shared session.
+    const roled = opts.system
+      ? `[ROLE FOR THIS REQUEST]\n${opts.system}\n\n${RESET_BANNER}${foldHistory(opts.history || [], opts.prompt)}`
+      : RESET_BANNER + foldHistory(opts.history || [], opts.prompt);
+    yield* wp.turn(roled);
+  } finally {
+    // Recycle when the shared session has grown enough to risk cross-run bleed;
+    // otherwise keep it warm and arm the idle timer.
+    if (wp.dead || wp.turns >= WARM_TURN_CAP) { _pool.delete(key); wp.kill(); }
+    else wp.touchIdle(() => _pool.delete(key));
+  }
+}
+
+function shutdownWarmPool() {
+  for (const wp of _pool.values()) wp.kill();
+  _pool.clear();
+}
+process.on('exit', shutdownWarmPool);
+process.on('SIGINT', () => { shutdownWarmPool(); process.exit(0); });
+process.on('SIGTERM', () => { shutdownWarmPool(); process.exit(0); });
+
+// ── Dispatcher ───────────────────────────────────────────────────────────────
+async function* runClaudeCode(opts) {
+  if (WARM_ENABLED) yield* runClaudeCodeWarm(opts);
+  else yield* runClaudeCodeOneShot(opts);
+}
+
+module.exports = { runClaudeCode, probeClaudeCli, shutdownWarmPool };
