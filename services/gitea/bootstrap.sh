@@ -80,13 +80,28 @@ log "Starting act_runner"
 docker compose --profile runner up -d runner
 
 # --- 6. Backups ------------------------------------------------------------
-log "Installing weekly gitea dump cron"
+log "Installing weekly gitea dump cron (+ rclone for off-box copy)"
+command -v cron >/dev/null 2>&1 && command -v rclone >/dev/null 2>&1 || apt-get install -y -q cron rclone
 cat > /usr/local/sbin/gitea-dump.sh <<'EOF'
 #!/usr/bin/env bash
-# Weekly Gitea dump -> /opt/gitea/data/backups (/data/backups in the container), keep last 4
+# Weekly Gitea dump -> /opt/gitea/data/backups (/data/backups in the container), keep last 4 locally.
+# Off-box: if an rclone remote named "gdrive" is configured (see README "Google Drive backup"),
+# upload the new dump to gdrive:$REMOTE_DIR and prune copies older than 60 days (~8 weeks).
 set -euo pipefail
+LOCAL=/opt/gitea/data/backups
+REMOTE="${GITEA_BACKUP_REMOTE:-gdrive:Backups/gitea}"
+
 docker exec -u git -w /data/backups gitea gitea dump -c /data/gitea/conf/app.ini --type zip
-ls -1t /opt/gitea/data/backups/gitea-dump-*.zip 2>/dev/null | tail -n +5 | xargs -r rm -f
+ls -1t "$LOCAL"/gitea-dump-*.zip 2>/dev/null | tail -n +5 | xargs -r rm -f
+
+if rclone listremotes 2>/dev/null | grep -qx "${REMOTE%%:*}:"; then
+  latest="$(ls -1t "$LOCAL"/gitea-dump-*.zip | head -n1)"
+  rclone copy "$latest" "$REMOTE" --log-level INFO
+  rclone delete "$REMOTE" --min-age 60d --include 'gitea-dump-*.zip' --log-level INFO
+  echo "$(date -Is) uploaded $(basename "$latest") to $REMOTE"
+else
+  echo "$(date -Is) rclone remote '${REMOTE%%:*}' not configured — local dump only"
+fi
 EOF
 chmod 0755 /usr/local/sbin/gitea-dump.sh
 install -d -o 1000 -g 1000 "${APP_DIR}/data/backups"

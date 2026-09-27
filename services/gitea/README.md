@@ -9,7 +9,7 @@
 | Admin | `sharon` (random password printed by bootstrap, must change on first login) |
 | Versions | Gitea **1.27.3**, act_runner **0.6.1** (pinned in `.env`) |
 | Data | `/opt/gitea/data` (SQLite + repos + LFS) |
-| Backups | weekly `gitea dump` Sunday 03:30 → `/opt/gitea/data/backups`, last 4 kept |
+| Backups | weekly `gitea dump` Sunday 03:30 → `/opt/gitea/data/backups` (last 4) + Google Drive `Backups/gitea` via rclone (~8 weeks) |
 
 Knowledge base: [`_bmad/bmm/knowledge/gitea-infrastructure.md`](../../_bmad/bmm/knowledge/gitea-infrastructure.md)
 
@@ -34,6 +34,30 @@ ssh -t root@192.168.68.180 'pct exec 106 -- mkdir -p /root/gitea; for f in docke
 Or, from the Proxmox web UI shell: `pct enter 106`, then run `bash /root/gitea/bootstrap.sh` (files must already be pushed).
 
 **Save the admin password** it prints. Re-running is safe: the admin user and runner token are only created once.
+
+## Google Drive backup (off-box copy)
+
+The weekly `gitea-dump.sh` also uploads the new dump to Google Drive `Backups/gitea/` with **rclone**. It keeps about 8 weeks there and deletes older copies. Until the `gdrive` remote exists, the script makes the local dump only.
+
+This is a one-time setup. The container has no browser, so the Google sign-in happens on the Windows PC:
+
+1. **On the PC:** install rclone (`winget install Rclone.Rclone`), then run:
+   ```powershell
+   rclone authorize "drive" "eyJzY29wZSI6ImRyaXZlLmZpbGUifQ"
+   ```
+   A browser window opens; sign in to Google and allow access. The string `eyJzY29wZSI6ImRyaXZlLmZpbGUifQ` is base64 for `{"scope":"drive.file"}`, which limits rclone to **only the files it creates**, not your whole Drive. When it finishes, it prints a JSON token. Copy all of it.
+2. **In the LXC**, via `pct enter 106`:
+   ```bash
+   rclone config create gdrive drive scope=drive.file config_token='<paste the JSON token>'
+   rclone mkdir gdrive:Backups/gitea
+   /usr/local/sbin/gitea-dump.sh      # first run: should end with "uploaded gitea-dump-....zip"
+   ```
+3. Confirm the file appears in Google Drive under `Backups/gitea`.
+
+Notes:
+- ⚠️ The dump holds your repos **and** Gitea secrets (`app.ini` keys, and tokens in the DB). Google Drive stores them unencrypted. To encrypt them, add an rclone `crypt` remote on top of `gdrive:` and set `GITEA_BACKUP_REMOTE=<crypt-remote>:` in `/etc/cron.d/gitea-dump`. Keep the crypt password somewhere outside this box.
+- To use a different folder, set `GITEA_BACKUP_REMOTE=gdrive:Some/Path` before the command in `/etc/cron.d/gitea-dump`.
+- The upload log is in `/var/log/gitea-dump.log`.
 
 ## Upgrade
 
