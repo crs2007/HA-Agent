@@ -26,7 +26,7 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $srcDir   = $PSScriptRoot
 
-# scp/ssh are often not on PATH — prefer Windows OpenSSH, fall back to Git's copies
+# scp/ssh are often not on PATH - prefer Windows OpenSSH, fall back to Git's copies
 function Find-Exe($name) {
     $cmd = Get-Command $name -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
@@ -50,7 +50,7 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 try {
     $files = 'docker-compose.yml', 'env.example', 'runner-config.yaml', 'bootstrap.sh'
     foreach ($f in $files) {
-        # normalize to LF — these run on Linux
+        # normalize to LF - these run on Linux
         $text = [IO.File]::ReadAllText((Join-Path $srcDir $f)) -replace "`r`n", "`n"
         [IO.File]::WriteAllText((Join-Path $stage $f), $text)
     }
@@ -70,7 +70,7 @@ try {
               "for f in $pushList; do pct push $Vmid $remoteDir/`$f /root/gitea/`$f --perms 600; done; " +
               "pct exec $Vmid -- bash /root/gitea/bootstrap.sh"
     & $ssh -t "root@$ProxmoxHost" $remote
-    if ($LASTEXITCODE) { throw "bootstrap failed ($LASTEXITCODE) — see output above" }
+    if ($LASTEXITCODE) { throw "bootstrap failed ($LASTEXITCODE) - see output above" }
 
     Write-Host "==> Done. Web: http://192.168.68.11:3000  (user: sharon, password: GITEA_PASSWORD from .env)" -ForegroundColor Green
 }
