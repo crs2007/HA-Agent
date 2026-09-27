@@ -6,7 +6,7 @@
 |---|---|
 | Web | http://192.168.68.11:3000 |
 | SSH clone | `ssh://git@192.168.68.11:2222/<owner>/<repo>.git` |
-| Admin | `sharon` (random password printed by bootstrap, must change on first login) |
+| Admin | `sharon`, password = `GITEA_PASSWORD` in repo-root `.env` |
 | Versions | Gitea **1.27.3**, act_runner **0.6.1** (pinned in `.env`) |
 | Data | `/opt/gitea/data` (SQLite + repos + LFS) |
 | Backups | weekly `gitea dump` Sunday 03:30 → `/opt/gitea/data/backups` (last 4) + Google Drive `Backups/gitea` via rclone (~8 weeks) |
@@ -21,19 +21,28 @@ Knowledge base: [`_bmad/bmm/knowledge/gitea-infrastructure.md`](../../_bmad/bmm/
 | `env.example` | Copied to `/opt/gitea/.env` on first run |
 | `runner-config.yaml` | act_runner labels (`ubuntu-latest` → `catthehacker/ubuntu:act-latest`), capacity 1 |
 | `bootstrap.sh` | Idempotent installer: Docker → Gitea → admin → runner token → runner → backup cron |
+| `deploy.ps1` | Windows-side wrapper: scp → `pct push` → run `bootstrap.sh` with the `.env` admin password |
 
 ## Deploy / re-deploy
 
-The Proxmox MCP cannot exec into LXCs, so the bootstrap runs through the Proxmox host. From PowerShell in the repo root (you'll be asked for the Proxmox root password twice):
+The Proxmox MCP cannot exec into LXCs, so the bootstrap runs through the Proxmox host. From any PowerShell window, run:
 
 ```powershell
-scp -r services/gitea root@192.168.68.180:/root/gitea-src
-ssh -t root@192.168.68.180 'pct exec 106 -- mkdir -p /root/gitea; for f in docker-compose.yml env.example runner-config.yaml bootstrap.sh; do sed -i "s/\r$//" /root/gitea-src/$f; pct push 106 /root/gitea-src/$f /root/gitea/$f; done; pct exec 106 -- bash /root/gitea/bootstrap.sh'
+powershell -ExecutionPolicy Bypass -File E:\GitHub\HA_Agent\services\gitea\deploy.ps1
 ```
 
-Or, from the Proxmox web UI shell: `pct enter 106`, then run `bash /root/gitea/bootstrap.sh` (files must already be pushed).
+What it does:
+- Finds `scp` and `ssh` itself, even when they aren't on PATH. It looks in Windows OpenSSH, then Git for Windows.
+- Converts the files to LF line endings.
+- Copies them to the Proxmox host, pushes them into LXC 106 with `pct push`, and runs `bootstrap.sh`.
+- You'll be asked for the **Proxmox root password twice**.
 
-**Save the admin password** it prints. Re-running is safe: the admin user and runner token are only created once.
+**Admin password:** the password for `sharon` is `GITEA_PASSWORD` from the repo-root `.env`, which is gitignored.
+- It travels as a temporary 0600 file. `bootstrap.sh` deletes it as soon as it reads it, and the host copy is removed on exit.
+- Re-running the deploy resets `sharon`'s password to the current `.env` value.
+- Without a password, bootstrap falls back to a random one, prints it, and forces a change at first login.
+
+Re-running is safe. The admin user and runner token are only created once.
 
 ## Google Drive backup (off-box copy)
 

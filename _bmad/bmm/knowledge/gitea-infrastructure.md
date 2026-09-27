@@ -18,7 +18,7 @@ Self-hosted Git forge, intended to replace GitHub. **Phase 1 (this doc) = hostin
 | Install method | Docker Compose at `/opt/gitea/` (source: `services/gitea/` in this repo) |
 | Versions | Gitea **1.27.3**, act_runner **0.6.1** (pinned in `/opt/gitea/.env`) |
 | Database | SQLite, inside `/opt/gitea/data/gitea/gitea.db` |
-| Admin user | `sharon` |
+| Admin user | `sharon`, password = `GITEA_PASSWORD` in repo-root `.env` |
 | MAC | `BC:24:11:45:DE:BF` (DHCP; reservation recommended) |
 | Timezone | `Asia/Jerusalem` |
 

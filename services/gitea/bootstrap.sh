@@ -17,6 +17,12 @@ SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_DIR=/opt/gitea
 ADMIN_USER="${ADMIN_USER:-sharon}"
 ADMIN_EMAIL="${ADMIN_EMAIL:-sharon@gitea.local}"
+# Admin password: $GITEA_ADMIN_PASSWORD, or an "admin-password" file next to this script
+# (pushed by deploy.ps1 from the repo .env GITEA_PASSWORD; deleted as soon as it is read).
+if [ -z "${GITEA_ADMIN_PASSWORD:-}" ] && [ -f "${SRC_DIR}/admin-password" ]; then
+  GITEA_ADMIN_PASSWORD="$(tr -d '\r\n' < "${SRC_DIR}/admin-password")"
+  rm -f "${SRC_DIR}/admin-password"
+fi
 
 log() { printf '\n==> %s\n' "$*"; }
 
@@ -63,7 +69,17 @@ gitea_cli() { docker exec -u git gitea gitea "$@"; }
 
 # --- 4. Admin --------------------------------------------------------------
 if gitea_cli admin user list --admin | awk 'NR>1 {print $2}' | grep -qx "${ADMIN_USER}"; then
-  log "Admin '${ADMIN_USER}' already exists"
+  if [ -n "${GITEA_ADMIN_PASSWORD:-}" ]; then
+    log "Admin '${ADMIN_USER}' exists — setting password from GITEA_PASSWORD"
+    gitea_cli admin user change-password --username "${ADMIN_USER}" \
+      --password "${GITEA_ADMIN_PASSWORD}" --must-change-password=false
+  else
+    log "Admin '${ADMIN_USER}' already exists"
+  fi
+elif [ -n "${GITEA_ADMIN_PASSWORD:-}" ]; then
+  log "Creating admin '${ADMIN_USER}' with password from GITEA_PASSWORD"
+  gitea_cli admin user create --admin --username "${ADMIN_USER}" --email "${ADMIN_EMAIL}" \
+    --password "${GITEA_ADMIN_PASSWORD}" --must-change-password=false
 else
   log "Creating admin '${ADMIN_USER}' — NOTE THE PASSWORD BELOW (must change on first login)"
   gitea_cli admin user create --admin --username "${ADMIN_USER}" --email "${ADMIN_EMAIL}" \
