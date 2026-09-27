@@ -1,0 +1,53 @@
+# Self-hosted Gitea + Actions runner
+# Runs on: LXC 106 (gitea, 192.168.68.11) on HOME-LAB — deployed to /opt/gitea/
+# See README.md and _bmad/bmm/knowledge/gitea-infrastructure.md
+
+services:
+  gitea:
+    image: gitea/gitea:${GITEA_VERSION:-1.27.3}
+    container_name: gitea
+    restart: unless-stopped
+    environment:
+      - USER_UID=${USER_UID:-1000}
+      - USER_GID=${USER_GID:-1000}
+      - TZ=${TZ:-Asia/Jerusalem}
+      - GITEA__database__DB_TYPE=sqlite3
+      - GITEA__server__ROOT_URL=${GITEA_ROOT_URL}
+      - GITEA__server__DOMAIN=${GITEA_DOMAIN}
+      - GITEA__server__SSH_DOMAIN=${GITEA_DOMAIN}
+      - GITEA__server__SSH_PORT=${GITEA_SSH_PORT:-2222}
+      - GITEA__security__INSTALL_LOCK=true
+      - GITEA__service__DISABLE_REGISTRATION=true
+      - GITEA__service__REQUIRE_SIGNIN_VIEW=true
+      - GITEA__actions__ENABLED=true
+      - GITEA__actions__DEFAULT_ACTIONS_URL=github
+    volumes:
+      - ./data:/data
+      - /etc/localtime:/etc/localtime:ro
+    ports:
+      - "${GITEA_HTTP_PORT:-3000}:3000"
+      - "${GITEA_SSH_PORT:-2222}:22"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:3000/api/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  runner:
+    image: gitea/act_runner:${ACT_RUNNER_VERSION:-0.6.1}
+    container_name: gitea-runner
+    restart: unless-stopped
+    depends_on:
+      gitea:
+        condition: service_healthy
+    environment:
+      - CONFIG_FILE=/config.yaml
+      - GITEA_INSTANCE_URL=http://gitea:3000
+      - GITEA_RUNNER_REGISTRATION_TOKEN=${GITEA_RUNNER_REGISTRATION_TOKEN}
+      - GITEA_RUNNER_NAME=gitea-lxc106
+    volumes:
+      - ./runner-config.yaml:/config.yaml:ro
+      - ./runner-data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    profiles: ["runner"]   # started by bootstrap.sh only once a registration token exists
