@@ -18,7 +18,8 @@ output_folder: _bmad-output
 
 # Home Assistant Configuration
 ha_instance: "http://homeassistant.local:8123/"
-ha_config_repo: "crs2007/Home-Assistant_Config"
+ha_config_repo: "sharon/Home-Assistant_Config"   # owner/repo on self-hosted Gitea (NOT GitHub) — gh CLI / GitHub MCP cannot reach it
+ha_config_git_host: "http://192.168.68.11:3000"   # Gitea LXC 106; clone: {ha_config_git_host}/{ha_config_repo}.git
 ha_config_local: "E:\\GitHub\\Home-Assistant_Config"
 ha_timezone: "Asia/Jerusalem"
 ha_location: "Hod HaSharon, Israel"

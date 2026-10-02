@@ -74,8 +74,9 @@ GET /api/v1/admin/runners (admin token)            → runner gitea-lxc106 onlin
 
 ## Phase 2: GitHub → Gitea cutover (not done yet)
 
+**Done (2026-10-02):** the HA config repo now lives on Gitea as `sharon/Home-Assistant_Config` (private), cloned at `E:\GitHub\Home-Assistant_Config`. `_bmad/bmm/config.yaml` sets `ha_config_repo` to that and adds `ha_config_git_host`. The GitHub repo `crs2007/Home-Assistant_Config` was empty (no commit was ever pushed), so there was nothing to migrate. It still needs deleting by hand: the `gh` token has no `delete_repo` scope, so run `gh auth refresh -h github.com -s delete_repo`, then `gh repo delete crs2007/Home-Assistant_Config --yes`. The first commit is a filtered snapshot of the live `\\192.168.68.166\config`; its `.gitignore` keeps out secrets, `.storage`, databases, `zigbee2mqtt` and HACS files. Until the `gh` → `tea` swap below happens, the agents' PR pipeline can't run against this repo.
+
 These places still point at GitHub:
-- `ha_config_repo` in `_bmad/bmm/config.yaml`.
 - `gh` commands in the checklists `pr-creation-workflow.md`, `pr-review-workflow.md` and `reviver-workflow.md`, in the agents `ha-developer.md` and `ha-reviewer.md`, and in the hermes skills.
 - GitHub MCP in `hermes/config/mcp-servers.yaml`, `services/ha-agent-orchestrator/mcp-manager.js` / `agents.js`, and `.claude/settings.json`.
 - The `footer.js` bug-report URL and the `ha-changelog.html` link.
