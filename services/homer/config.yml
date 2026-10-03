@@ -1,0 +1,218 @@
+# Homer dashboard config — served at http://192.168.68.40/
+# Docs: https://github.com/bastienwirtz/homer/blob/v26.08.3/docs/configuration.md
+#
+# Every service is a `type: Ping` card. Its status dot comes from a SAME-ORIGIN
+# probe: `endpoint: /ping/<id>` hits nginx in the LXC, which proxies to the
+# service (see nginx.conf). Adding a service = add the card here AND a matching
+# `location = /ping/<id>` in nginx.conf, then run deploy.ps1.
+
+title: "Home Lab"
+subtitle: "מעבדה ביתית · Hod HaSharon"
+logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/homer.svg"
+
+header: true
+footer: false
+columns: "auto"
+connectivityCheck: true
+
+defaults:
+  layout: columns
+  colorTheme: auto
+  iconWidth: auto
+
+theme: default
+
+links:
+  - name: "Home Assistant"
+    icon: "fas fa-house-signal"
+    url: "http://homeassistant.local:8123"
+  - name: "Tix Board"
+    icon: "fas fa-list-check"
+    url: "http://192.168.68.246:3001"
+  - name: "Gitea"
+    icon: "fab fa-git-alt"
+    url: "http://192.168.68.11:3000"
+
+services:
+  - name: "בית חכם · Home Automation"
+    icon: "fas fa-house-chimney"
+    items:
+      - name: "Home Assistant"
+        logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/home-assistant.svg"
+        subtitle: "VM 102 · HA OS"
+        type: Ping
+        url: "http://homeassistant.local:8123"
+        endpoint: "/ping/ha"
+        target: "_blank"
+      - name: "SLZB-06M · Zigbee indoor"
+        logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/zigbee2mqtt.svg"
+        subtitle: "Coordinator · 192.168.68.189"
+        type: Ping
+        url: "http://192.168.68.189"
+        endpoint: "/ping/slzb-in"
+        target: "_blank"
+      - name: "SLZB-06 · Zigbee outdoor"
+        logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/zigbee2mqtt.svg"
+        subtitle: "Coordinator · 192.168.68.188"
+        type: Ping
+        url: "http://192.168.68.188"
+        endpoint: "/ping/slzb-out"
+        target: "_blank"
+      - name: "Keep Scanner"
+        icon: "fas fa-barcode"
+        subtitle: "Pi · barcode → Google Keep"
+        type: Ping
+        url: "http://192.168.68.167:8099"
+        endpoint: "/ping/keep-scanner"
+        target: "_blank"
+
+  - name: "מצלמות ומדיה · Cameras & Media"
+    icon: "fas fa-video"
+    items:
+      - name: "Frigate"
+        logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/frigate.svg"
+        subtitle: "NVR · LXC 100"
+        type: Ping
+        url: "http://192.168.68.30:5000"
+        endpoint: "/ping/frigate"
+        target: "_blank"
+      - name: "Immich"
+        logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/immich.svg"
+        subtitle: "Photos · LXC 105"
+        type: Ping
+        url: "http://192.168.68.82:2283"
+        endpoint: "/ping/immich"
+        target: "_blank"
+      - name: "Portainer"
+        logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/portainer.svg"
+        subtitle: "Frigate LXC stacks"
+        type: Ping
+        url: "https://192.168.68.30:9443"
+        endpoint: "/ping/portainer"
+        target: "_blank"
+
+  - name: "רשת ותשתית · Network & Infra"
+    icon: "fas fa-server"
+    items:
+      - name: "Proxmox VE"
+        logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/proxmox.svg"
+        subtitle: "HOME-LAB host"
+        type: Ping
+        url: "https://192.168.68.180:8006"
+        endpoint: "/ping/proxmox"
+        target: "_blank"
+      - name: "Pi-hole"
+        logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/pi-hole.svg"
+        subtitle: "DNS · LXC 101"
+        type: Ping
+        url: "http://192.168.68.29/admin"
+        endpoint: "/ping/pihole"
+        target: "_blank"
+      - name: "Nginx Proxy Manager"
+        logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/nginx-proxy-manager.svg"
+        subtitle: "Reverse proxy · LXC 104"
+        type: Ping
+        url: "http://192.168.68.50:81"
+        endpoint: "/ping/npm"
+        target: "_blank"
+      - name: "Gitea"
+        logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/gitea.svg"
+        subtitle: "Git forge · LXC 106"
+        type: Ping
+        url: "http://192.168.68.11:3000"
+        endpoint: "/ping/gitea"
+        target: "_blank"
+      - name: "Router"
+        icon: "fas fa-network-wired"
+        subtitle: "Gateway · 192.168.68.1"
+        type: Ping
+        url: "http://192.168.68.1"
+        endpoint: "/ping/router"
+        target: "_blank"
+
+  - name: "בינה מלאכותית · AI & Agents"
+    icon: "fas fa-robot"
+    items:
+      - name: "HA Task Board"
+        icon: "fas fa-list-check"
+        subtitle: "Tix · PC Docker"
+        type: Ping
+        url: "http://192.168.68.246:3001"
+        endpoint: "/ping/tix"
+        target: "_blank"
+      - name: "Hermes"
+        icon: "fas fa-feather-pointed"
+        subtitle: "Agent runtime · PC Docker"
+        type: Ping
+        url: "http://192.168.68.246:9119"
+        endpoint: "/ping/hermes"
+        target: "_blank"
+      - name: "Voicebox JARVIS"
+        icon: "fas fa-microphone-lines"
+        subtitle: "TTS · PC Docker"
+        type: Ping
+        url: "http://192.168.68.246:17600"
+        endpoint: "/ping/voicebox"
+        target: "_blank"
+      - name: "Voicebox Next"
+        icon: "fas fa-microphone"
+        subtitle: "TTS (next) · PC Docker"
+        type: Ping
+        url: "http://192.168.68.246:17601"
+        endpoint: "/ping/voicebox-next"
+        target: "_blank"
+      - name: "Ollama"
+        logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/ollama.svg"
+        subtitle: "LLM API · LXC 103"
+        type: Ping
+        url: "http://192.168.68.106:11434"
+        endpoint: "/ping/ollama"
+        target: "_blank"
+
+  - name: "פרויקטים · Projects"
+    icon: "fas fa-flask"
+    items:
+      - name: "Hebrew Cookbook"
+        icon: "fas fa-book-open"
+        subtitle: "Handwriting cookbook · PC"
+        type: Ping
+        url: "http://192.168.68.246:8080"
+        endpoint: "/ping/cookbook"
+        target: "_blank"
+      - name: "School Hours Schedule"
+        icon: "fas fa-calendar-days"
+        subtitle: "PC · loopback-only (dev)"
+        type: Ping
+        url: "http://192.168.68.246:5173"
+        endpoint: "/ping/school"
+        target: "_blank"
+      - name: "OmniVoice Studio"
+        icon: "fas fa-wave-square"
+        subtitle: "Voice studio · PC"
+        type: Ping
+        url: "http://192.168.68.246:3900"
+        endpoint: "/ping/omnivoice"
+        target: "_blank"
+
+  - name: "מכשירים · Devices"
+    icon: "fas fa-microchip"
+    items:
+      - name: "AWTRIX 3"
+        icon: "fas fa-clock"
+        subtitle: "Ulanzi clock · 192.168.68.143"
+        type: Ping
+        url: "http://192.168.68.143"
+        endpoint: "/ping/awtrix"
+        target: "_blank"
+      - name: "Spray"
+        logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/esphome.svg"
+        subtitle: "ESPHome · 192.168.68.146"
+        type: Ping
+        url: "http://192.168.68.146"
+        endpoint: "/ping/spray"
+        target: "_blank"
+      - name: "ESPHome devices"
+        logo: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/esphome.svg"
+        subtitle: "All 7 nodes in HA"
+        url: "http://homeassistant.local:8123/config/integrations/integration/esphome"
+        target: "_blank"
