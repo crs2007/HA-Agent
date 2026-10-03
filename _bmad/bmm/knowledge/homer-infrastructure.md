@@ -1,6 +1,6 @@
 # Homer Infrastructure — Knowledge Base
 
-> **Status:** LXC 107 created 2026-10-03 (running, IP 192.168.68.40). Config tested locally (nginx:alpine + Playwright, 21/22 probes up). **Pending first `deploy.ps1` run** (needs the Proxmox root password). Update this line to "Verified live <date>" once `http://192.168.68.40/` loads.
+> **Status:** Verified live 2026-10-03: http://192.168.68.40/ serves Homer v26.08.3, config 200, probes answer (LXC 107, IP 192.168.68.40).
 
 Static start page linking every home-lab service, with a live up/down dot per card. Source: `services/homer/` (see its README for add/deploy/upgrade steps).
 
@@ -43,3 +43,6 @@ Each card's `endpoint: /ping/<id>` points at nginx on the same origin, which pro
 - **School Hours Schedule** shows offline from the LAN. Its compose binds `127.0.0.1:5173`, the web bundle bakes in `VITE_GATEWAY_URL=http://localhost:6100`, and CORS allows only localhost. Making it LAN-reachable means rebinding web + gateway, rebuilding the web image with the LAN gateway URL, and widening CORS. That hasn't been done.
 - **OmniVoice** is LAN-exposed through `ports: !override ["3900:3900"]` in the untracked local `VoiceStudio/deploy/docker-compose.maayan.yml`. Bring it up with both `-f` files and `--profile cpu`. Using the base file alone reverts it to loopback.
 - Windows PC services depend on the PC being on. If it's off, those cards show red.
+- **Windows Firewall on the PC (192.168.68.246)** drops inbound LAN traffic on Docker ports that have no allow rule. As of 2026-10-03, :3001, :9119, :8080 and :3900 time out from the LXC (504 on `/ping/<id>`), while :17600/:17601 have rules and work. The fix is an admin `New-NetFirewallRule` per port (Private profile, RemoteAddress 192.168.68.0/24). Local testing on the PC can't catch this, because loopback bypasses the firewall.
+- The router UI takes about 2.1 s to answer, so its card sets `timeout: 5000`. Homer's Ping default is 2000 ms.
+- `bootstrap.sh` retries its verification for up to 10 s. `systemctl reload nginx` returns before the new workers take over, and the first deploy failed on that race: Debian's default site answered `/` with 200 and `config.yml` with 404.

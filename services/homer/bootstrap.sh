@@ -19,6 +19,9 @@ SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_DIR=/opt/homer
 REL_DIR="${APP_DIR}/releases/${HOMER_VERSION}"
 
+# pct exec passes the host's LANG (en_US.UTF-8), which the template lacks -> perl/apt locale spam
+export LC_ALL=C.UTF-8 LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive
+
 log() { printf '\n==> %s\n' "$*"; }
 
 # --- 1. Packages -----------------------------------------------------------
@@ -57,9 +60,15 @@ nginx -t
 systemctl reload nginx || systemctl restart nginx
 
 # --- 4. Verify -------------------------------------------------------------
+# `systemctl reload` returns before the new workers take over (old ones may still serve
+# Debian's default site for a moment), so retry for up to ~10 s before failing.
 log "Verifying"
 for path in / /assets/config.yml; do
-  code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1${path}")"
+  for _ in $(seq 1 20); do
+    code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1${path}")"
+    [ "${code}" = "200" ] && break
+    sleep 0.5
+  done
   echo "  ${path} -> ${code}"
   [ "${code}" = "200" ] || { echo "FAILED: ${path} returned ${code}" >&2; exit 1; }
 done
