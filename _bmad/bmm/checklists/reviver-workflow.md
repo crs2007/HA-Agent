@@ -64,6 +64,19 @@ For each NEW **critical, high, or medium** finding:
 
 ---
 
+## Second finding source: HA-Housekeeper
+
+Watchman is not the only source of broken-reference findings. The HA-Housekeeper integration
+reports broken references, not-loaded config entries and unused automations, and a weekly
+headless sweep (`tools/scheduled/housekeeper-board-sweep.ps1`) files them on the Tix board
+with `source=housekeeper`. Before opening a Watchman issue/PR, check the board for a
+`housekeeper` task naming the same entity (and vice versa) to avoid double-tracking.
+To permanently silence a false positive, add the `housekeeper_ignore` label to the entity in
+HA; the collector then drops it. Never call Housekeeper's `plan_*` / `ignore` / `mark_*` commands
+from an agent.
+
+---
+
 ## Automation Error Workflow (for [AE] menu item)
 
 ### AE-1. Scan HA Log via SSH
