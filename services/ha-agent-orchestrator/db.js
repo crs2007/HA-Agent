@@ -116,8 +116,70 @@ async function recordRun(r) {
     .input('input_tokens',    sql.Int,               r.inputTokens ?? null)
     .input('output_tokens',   sql.Int,               r.outputTokens ?? null)
     .input('note',            sql.NVarChar(200),     r.note ?? null)
+    // Timing (schema 14). Optional-with-defaults on the proc, so a DB that
+    // hasn't had 14_telemetry.sql applied still accepts the call.
+    .input('started_at',          sql.DateTime2(3), r.startedAt ?? null)
+    .input('duration_ms',         sql.Int,          r.durationMs ?? null)
+    .input('cli_duration_ms',     sql.Int,          r.cliDurationMs ?? null)
+    .input('cli_api_duration_ms', sql.Int,          r.cliApiDurationMs ?? null)
     .execute('chat.usp_Run_Record');
   return res.recordset[0]?.run_id || null;
+}
+
+// ── MCP telemetry (schema 14) ───────────────────────────────────────────────
+// Both recorders are FIRE-AND-FORGET by contract: the orchestrator calls them
+// on every tool call and every server spawn, so a slow or down DB must never
+// slow down or fail a run. They swallow their own errors rather than making
+// each call site remember a try/catch, and they no-op when telemetry is off.
+//
+// TELEMETRY_ENABLED lets a host opt out entirely (e.g. a DB that hasn't had
+// schema 14 applied) without every call logging a failure.
+const TELEMETRY_ENABLED = process.env.ORCH_TELEMETRY !== '0';
+let telemetryWarned = false;
+
+function telemetryFailed(what, err) {
+  // Warn once per process: a missing schema 14 would otherwise emit a line per
+  // tool call and drown the orchestrator log it is meant to help.
+  if (!telemetryWarned) {
+    telemetryWarned = true;
+    console.warn(`[telemetry] ${what} not recorded (schema 14 missing / DB down?):`, err.message);
+  }
+}
+
+function recordToolCall(c) {
+  if (!available || !TELEMETRY_ENABLED) return;
+  pool.request()
+    .input('run_id',       sql.UniqueIdentifier, c.runId || null)
+    .input('server',       sql.NVarChar(40),     c.server)
+    .input('tool',         sql.NVarChar(120),    c.tool)
+    .input('started_at',   sql.DateTime2(3),     c.startedAt ?? null)
+    .input('duration_ms',  sql.Int,              Math.round(c.durationMs ?? 0))
+    .input('ok',           sql.Bit,              c.ok === false ? 0 : 1)
+    .input('is_error',     sql.Bit,              c.isError ? 1 : 0)
+    .input('error',        sql.NVarChar(400),    c.error ?? null)
+    .input('arg_bytes',    sql.Int,              c.argBytes ?? null)
+    .input('result_bytes', sql.Int,              c.resultBytes ?? null)
+    .execute('chat.usp_McpToolCall_Record')
+    .catch(e => telemetryFailed('tool call', e));
+}
+
+function recordServerStart(s) {
+  if (!available || !TELEMETRY_ENABLED) return;
+  pool.request()
+    .input('server',           sql.NVarChar(40),  s.server)
+    .input('ok',               sql.Bit,           s.ok ? 1 : 0)
+    .input('duration_ms',      sql.Int,           Math.round(s.durationMs ?? 0))
+    .input('tool_count',       sql.Int,           s.toolCount ?? null)
+    .input('protocol_version', sql.NVarChar(20),  s.protocolVersion ?? null)
+    .input('error',            sql.NVarChar(400), s.error ?? null)
+    .execute('chat.usp_McpServerStart_Record')
+    .catch(e => telemetryFailed('server start', e));
+}
+
+async function telemetry(proc, days = 7) {
+  if (!available) return [];
+  const res = await pool.request().input('days', sql.Int, days).execute(proc);
+  return res.recordset;
 }
 
 async function setVerdict(runId, verdict) {
@@ -155,4 +217,5 @@ module.exports = {
   init, isAvailable, createConversation, addMessage,
   getHistory, getMessages, listConversations, deleteConversation,
   recordRun, setVerdict, listRuns, recordHandoff,
+  recordToolCall, recordServerStart, telemetry,
 };

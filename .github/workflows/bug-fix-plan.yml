@@ -1,0 +1,64 @@
+# bug-fix-plan.yml — when a bug is filed from the :3001 console "Report a bug"
+# button, that issue is opened with the `auto-fix-plan` label. This workflow
+# fires on that label, acknowledges the issue, and (once enabled) asks Claude to
+# draft a fix plan as a comment.
+#
+# ONE-TIME SETUP: the label must exist or GitHub silently drops the ?labels=
+# param from the new-issue URL and this workflow never fires:
+#   gh label create auto-fix-plan \
+#     --color B60205 --description "Auto-draft a fix plan for this bug"
+name: Bug Fix Plan
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  acknowledge:
+    # Only react to the label our Report-a-bug button applies.
+    if: github.event.label.name == 'auto-fix-plan'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Acknowledge the report
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: [
+                '🛠️ **Fix-plan queued.**',
+                '',
+                'This bug was filed from the HA Agent console and tagged `auto-fix-plan`.',
+                'A maintainer (or the automated planner, once enabled) will post a',
+                'step-by-step fix plan here shortly.'
+              ].join('\n')
+            });
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # TODO: enable once an ANTHROPIC_API_KEY (or CLAUDE_CODE_OAUTH_TOKEN) repo
+  # secret is configured under Settings → Secrets and variables → Actions.
+  # Uncomment this job to have Claude read the repo + issue and comment a fix
+  # plan automatically. Keep the `acknowledge` job above as the immediate
+  # feedback path.
+  #
+  # draft-plan:
+  #   if: github.event.label.name == 'auto-fix-plan'
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - name: Draft a fix plan with Claude
+  #       uses: anthropics/claude-code-action@v1
+  #       with:
+  #         anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+  #         mode: agent
+  #         direct_prompt: |
+  #           Read issue #${{ github.event.issue.number }} ("${{ github.event.issue.title }}").
+  #           Investigate the repo and post a concise, step-by-step plan to fix the
+  #           reported bug as a comment on the issue: root cause, the files to change,
+  #           the fix, and how to verify it. Do not push code — plan only.

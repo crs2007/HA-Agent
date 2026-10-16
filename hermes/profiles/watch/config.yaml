@@ -1,0 +1,36 @@
+# Watch — health sweeps and entity audits. Read-only.
+x_mcp_servers: [ha-mcp, homeassistant, github, mssql]
+
+model:
+  default: gemini-3.8-flash
+  provider: gemini
+
+mcp_servers:
+  ha-mcp:
+    # trust: untrusted makes every tool without a readOnlyHint annotation require
+    # approval, so a tool added upstream later is denied by default rather than
+    # silently gaining write access. The exclude list is the belt to that braces.
+    trust: untrusted
+    tools:
+      exclude:
+        - "ha_config_set_*"
+        - "ha_config_remove_*"
+        - "ha_config_delete_*"
+        - "ha_set_*"
+        - "ha_remove_*"
+        - "ha_manage_*"
+        - "ha_call_service"
+        - "ha_call_event"
+        - "ha_bulk_control"
+        - "ha_restart"
+        - "ha_reload_core"
+        - "ha_import_blueprint"
+  homeassistant:
+    trust: untrusted
+
+quick_commands:
+  wr: "Run a Watchman report and summarise the findings by severity, with where each broken reference is used."
+  ha: "Full health audit: unavailable entities, dangling references, and integrations reporting errors."
+  zh: "Zigbee health check — devices not reporting, weak links, both Zigbee2MQTT instances."
+  ae: "Pull recent Home Assistant automation errors from the log and group them by automation."
+  gi: "List the open GitHub issues and PRs I have already filed, so I do not duplicate a finding."

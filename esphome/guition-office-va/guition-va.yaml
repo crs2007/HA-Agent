@@ -1,0 +1,97 @@
+# =============================================================================
+# Guition JC3636K718C - Office Voice Knob (Sharon's config)
+# -----------------------------------------------------------------------------
+# The ONLY firmware file you maintain. Everything else (core + screens) is pulled
+# from GitHub at compile time via the `packages:` block at the bottom.
+#
+# Deploy via the ESPHome Builder add-on:
+#   1. Create a new device named "guition-office-va", then EDIT YAML and paste this file.
+#   2. Put partitions.csv next to it (add-on: use the file editor / Samba /config/esphome/).
+#   3. Wi-Fi comes from the add-on's shared secrets.yaml (wifi_ssid / wifi_password).
+#   4. FIRST install: "Plug into this computer" (Web Serial over USB) - required for the
+#      16 MB partition table. Later updates: "Wirelessly" (OTA).
+#
+# Board MUST be the K718 variant (ST77916), NOT W518. Verify the silkscreen/listing.
+# =============================================================================
+
+substitutions:
+  name: guition-office-va
+  friendly_name: "Office Knob"
+  timezone: "Asia/Jerusalem"
+
+  # For album art: base URL of HA + the media_player entity the Player screen follows.
+  ha_base_url: "http://homeassistant.local:8123"
+  player_entity: media_player.arylic_a30        # Office Arylic A30+ amp
+
+  # On-device wake word. Built-in: alexa, okay_nabu, hey_jarvis, hey_mycroft.
+  # hey_jarvis chosen so it does NOT collide with the Office Echo Show ("Alexa").
+  wake_word: "hey_jarvis"
+
+  # Home screen (weather + room climate).
+  weather_entity: weather.forecast_home
+  room_temp_entity: sensor.awtrix_1f8230_temperature   # NOTE: AWTRIX on-device temp reads high (~37C). Swap if a true room sensor is added.
+  room_hum_entity: sensor.awtrix_1f8230_humidity
+
+  # Weather + thermostat screens are NOT included below -> these defaults are unused.
+  forecast_entity: sensor.va_weekly_forecast
+  climate_entity: climate.unused
+
+  # -------- Control tiles (swipe up): 4 toggles. Icon = name from the built-in set:
+  # bulb lamp led power plug switch fan ac heater thermometer lock unlock door
+  # blinds tv speaker bell wifi home flash --------
+  tile1_entity: light.shellyplus1pm_a0a3b3de0830_switch_0   # Office Light (Shelly relay, main ceiling)
+  tile1_icon: "bulb"
+  tile1_name: "Office"
+
+  tile2_entity: light.zigbee_on_air_sign_light             # On Air sign (currently unavailable - restore before relying on it)
+  tile2_icon: "bell"
+  tile2_name: "On Air"
+
+  tile3_entity: fan.ceiling_fan_light                       # Ceiling fan (speed-capable; tile just toggles)
+  tile3_icon: "fan"
+  tile3_name: "Fan"
+
+  tile4_entity: light.zigbee_night_lamp                     # Night lamp
+  tile4_icon: "lamp"
+  tile4_name: "Night"
+
+  # -------- Sensors screen (knob cycles): up to 6 read-only entities --------
+  glance1_entity: sensor.awtrix_1f8230_temperature
+  glance1_name: "Temp"
+  glance1_icon: "thermometer"
+  glance2_entity: sensor.awtrix_1f8230_humidity
+  glance2_name: "Humidity"
+  glance2_icon: ""
+  glance3_entity: sensor.zigbee_presence_sensor_office_illuminance
+  glance3_name: "Light"
+  glance3_icon: ""
+  glance4_entity: binary_sensor.zigbee_presence_sensor_office_presence
+  glance4_name: "Presence"
+  glance4_icon: "home"
+  glance5_entity: sensor.va_glance_unused5
+  glance5_name: ""
+  glance5_icon: ""
+  glance6_entity: sensor.va_glance_unused6
+  glance6_name: ""
+  glance6_icon: ""
+
+  # Carousel order, left to right (only included screens are shown).
+  screen_order: "clock,player,sensors,cars,snake"
+
+packages:
+  core:
+    url: https://github.com/MichalZaniewicz/esphome-guition-jc3636k718c-va
+    ref: main
+    files:
+      - base/core.yaml                 # always-on: clock + control tiles + settings
+      - base/screens/player.yaml       # music player (album art + transport)
+      - base/screens/sensors.yaml      # sensors glance (knob cycles)
+      - base/screens/cool-cars.yaml    # game: Cool Cars (knob steers)
+      - base/screens/snake.yaml        # game: Snake 360 (knob steers)
+      # --- dropped to save flash / compile time: timer, space-wars, knobuss,
+      #     weather, thermostat, demo (voice timers/alarm still work without the screen) ---
+      - base/watchfaces/neon.yaml      # Neon watchface (Classic is built into core)
+    refresh: 0s        # always pull latest beta; set to 1d once it stabilizes
+
+# Wi-Fi from secrets.yaml: core uses !secret wifi_ssid / wifi_password.
+# Keep partitions.csv next to this file.

@@ -1,0 +1,28 @@
+{
+  "migrated_at": "2026-07-19T12:27:44.2443160+03:00",
+  "source": "http://localhost:17600",
+  "target": "http://localhost:17601",
+  "profiles": [
+    {
+      "name": "Maayan",
+      "old_id": "b1fce6c3-4cd5-4ec3-9a4a-149e8a89292b",
+      "new_id": "a5e4bddb-741e-47e0-bac8-0caa51a23615",
+      "language": "he",
+      "sample_count": 6
+    },
+    {
+      "name": "JARVIS",
+      "old_id": "b5564e8f-5baa-457a-b5b1-6639be751237",
+      "new_id": "932f024f-0fac-4caa-be7d-e7e1a9faa9f3",
+      "language": "en",
+      "sample_count": 1
+    },
+    {
+      "name": "jarvis-fish",
+      "old_id": "477cb61b-e7c2-43c9-bda9-5ebaf149e68c",
+      "new_id": "836ded3c-899e-483d-87a7-9dafab50b8ba",
+      "language": "en",
+      "sample_count": 5
+    }
+  ]
+}

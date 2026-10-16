@@ -24,6 +24,7 @@
 const fs = require('fs');
 const path = require('path');
 const { McpStdioClient } = require('./mcp-client');
+const db = require('./db');
 
 const ROOT = path.join(__dirname, '..', '..');
 const MCP_JSON = path.join(ROOT, '.mcp.json');
@@ -77,13 +78,26 @@ class McpManager {
       const client = new McpStdioClient(spec.command, spec.args || [], spec.env || {}, {
         cwd: ROOT, label: id,
       });
+      // Time the spawn on BOTH paths. The timeout path is the important one:
+      // a server that takes >45s to come up is the cold-start problem, and it
+      // is invisible if only successes are recorded.
+      const t0 = process.hrtime.bigint();
+      const elapsed = () => Number(process.hrtime.bigint() - t0) / 1e6;
       try {
         await withTimeout(client.start(), START_TIMEOUT_MS, `${id} start timed out`);
+        const startMs = elapsed();
         this.clients.set(id, client);
-        this.servers.push({ id, ready: true, toolCount: client.tools.length, error: null });
+        this.servers.push({ id, ready: true, toolCount: client.tools.length, error: null, startMs });
+        db.recordServerStart({
+          server: id, ok: true, durationMs: startMs,
+          toolCount: client.tools.length,
+          protocolVersion: client.protocolVersion || null,
+        });
       } catch (e) {
+        const startMs = elapsed();
         try { client.stop(); } catch { /* ignore */ }
-        this.servers.push({ id, ready: false, toolCount: 0, error: e.message });
+        this.servers.push({ id, ready: false, toolCount: 0, error: e.message, startMs });
+        db.recordServerStart({ server: id, ok: false, durationMs: startMs, error: e.message });
       }
     }));
 
@@ -106,6 +120,10 @@ class McpManager {
           name: `${id}${SEP}${t.name}`,
           description: t.description || '',
           inputSchema: t.inputSchema || { type: 'object', properties: {} },
+          // Carried through because the read-only gate (providers.isReadOnlyTool)
+          // prefers a declared readOnlyHint over its name heuristic. Dropping it
+          // here would silently demote every server back to guesswork.
+          ...(t.annotations ? { annotations: t.annotations } : {}),
           _server: id,
           _orig: t.name,
         });
@@ -123,14 +141,38 @@ class McpManager {
   }
 
   // Route a namespaced call back to the owning client. Splits on the FIRST `__`.
-  async callTool(namespacedName, args) {
+  // Also the telemetry seam: this is the only layer that knows both the server
+  // id and the bare tool name, which is exactly the pair the latency report
+  // groups by. `runId` is optional so non-run callers still work.
+  async callTool(namespacedName, args, runId = null) {
     const idx = namespacedName.indexOf(SEP);
     if (idx === -1) throw new Error(`tool name not namespaced: ${namespacedName}`);
     const id = namespacedName.slice(0, idx);
     const orig = namespacedName.slice(idx + SEP.length);
     const client = this.clients.get(id);
     if (!client) throw new Error(`MCP server not connected: ${id}`);
-    return client.callTool(orig, args);
+
+    try {
+      const res = await client.callTool(orig, args);
+      db.recordToolCall({
+        runId, server: id, tool: orig,
+        startedAt: res.startedAt, durationMs: res.durationMs,
+        ok: true, isError: res.isError,
+        argBytes: res.argBytes, resultBytes: res.resultBytes,
+      });
+      if (res.droppedBlocks) {
+        console.warn(`[mcp] ${id}__${orig}: dropped ${res.droppedBlocks} non-text content block(s)`);
+      }
+      return res;
+    } catch (err) {
+      db.recordToolCall({
+        runId, server: id, tool: orig,
+        startedAt: err.startedAt, durationMs: err.durationMs ?? 0,
+        ok: false, isError: true, error: err.message,
+        argBytes: args ? JSON.stringify(args).length : 0,
+      });
+      throw err;
+    }
   }
 
   stop() {

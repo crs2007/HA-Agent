@@ -44,14 +44,29 @@ const READ_PINNED = new Set([
 ]);
 
 // Accepts a bare or `serverId__tool` name; classifies on the un-namespaced part.
-function isReadOnlyTool(name) {
+function isReadOnlyName(name) {
   const idx = name.indexOf('__');
   const bare = idx === -1 ? name : name.slice(idx + 2);
   return READ_PINNED.has(bare) || READ_VERB.test(bare) || READ_CONTAINS.test(bare);
 }
 
+// Prefer what the server DECLARES over what its name suggests. MCP tool
+// annotations are the real primitive here; the regex above is a fallback for
+// servers that don't ship them. Both of ours now do — mssql declares all 15,
+// ha-mcp all 85 — so the heuristic is increasingly a safety net rather than the
+// mechanism. Keep it: third-party servers may still declare nothing.
+//
+// A tool object may be namespaced by mcp-manager (which preserves `annotations`
+// alongside `inputSchema`), or be a bare name during tests.
+function isReadOnlyTool(tool) {
+  if (typeof tool === 'string') return isReadOnlyName(tool);
+  const hint = tool?.annotations?.readOnlyHint;
+  if (typeof hint === 'boolean') return hint;
+  return isReadOnlyName(tool?.name ?? '');
+}
+
 function filterTools(tools, allowWrites) {
-  return allowWrites ? tools : tools.filter(t => isReadOnlyTool(t.name));
+  return allowWrites ? tools : tools.filter(t => isReadOnlyTool(t));
 }
 
 function toAnthropicTools(tools) {

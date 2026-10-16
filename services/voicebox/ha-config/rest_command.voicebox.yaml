@@ -1,0 +1,42 @@
+# Voicebox TTS — paste into the live HA configuration.yaml (under an existing
+# `rest_command:` key — HA allows only one top-level `rest_command:` block, and
+# rest_command.bluetts_say already lives there).
+#
+# ⚠️ Voicebox /generate is ASYNCHRONOUS — unlike BlueTTS, which returns the
+# audio URL synchronously. POST /generate returns immediately with
+# {"id": "...", "status": "generating"} and an EMPTY audio_path; synthesis then
+# runs in the background (status: generating -> loading_model -> completed).
+# So the announcement script must:
+#   0. gate on the host PC being on (sensor.officews_audio_default_device_state)
+#   1. voicebox_generate  -> capture id
+#   2. repeat/until: voicebox_status(id) until status == "completed" (or "failed")
+#   3. music_assistant.play_announcement  http://192.168.68.246:17600/audio/{id}
+# See script.voicebox_announce.yaml for the reference implementation.
+#
+# Contract verified against backend source (models.py:79 GenerationRequest,
+# routes/generations.py) at upstream f2cf2a7 — NOT docs/openapi.json, which is
+# stale. Audio at GET /audio/{id} persists (no TTL, unlike BlueTTS's 300s).
+
+rest_command:
+  # Step 1 — kick off async synthesis, returns {"id", "status", ...}.
+  voicebox_generate:
+    url: "http://192.168.68.246:17600/generate"
+    method: POST
+    content_type: "application/json"
+    # engine MUST be chatterbox — the only cloning engine. API default is
+    # "qwen", which would ignore the JARVIS profile.
+    # language: zh en ja ko de fr ru pt es it he ar da el fi hi ms nl no pl sv sw tr
+    payload: >-
+      {"profile_id": "{{ profile_id }}",
+       "text": {{ text | to_json }},
+       "language": "{{ language | default('en') }}",
+       "engine": "{{ engine | default('chatterbox') }}",
+       "normalize": true}
+    timeout: 15
+
+  # Step 2 — poll synthesis status. Returns {"status", "audio_path", ...}.
+  # status is one of: generating | loading_model | completed | failed
+  voicebox_status:
+    url: "http://192.168.68.246:17600/history/{{ generation_id }}"
+    method: GET
+    timeout: 15

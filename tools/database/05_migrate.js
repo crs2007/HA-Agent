@@ -69,8 +69,8 @@ const STATUS_ID   = { open: 1, 'in-progress': 2, planned: 3, done: 4, dismissed:
 
 function validateTask(task, index) {
   const errors = [];
-  if (!task.id || !/^T\d{3}$/.test(task.id))
-    errors.push(`id must match T[0-9]{3}, got: ${JSON.stringify(task.id)}`);
+  if (!task.id || !/^T\d{3,5}$/.test(task.id))
+    errors.push(`id must match T[0-9]{3,5}, got: ${JSON.stringify(task.id)}`);
   if (task.severity  && !VALID.severity.has(task.severity))
     errors.push(`Invalid severity: ${task.severity}`);
   if (task.category  && !VALID.category.has(task.category))

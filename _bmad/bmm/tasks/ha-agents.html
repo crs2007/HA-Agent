@@ -218,6 +218,11 @@
   .bubble.toolres { background: var(--done-bg); border: 1px solid var(--done); font-family: 'Consolas','Monaco',monospace; font-size: 12px; }
   .bubble.err { background: var(--critical-bg); border: 1px solid var(--critical); color: var(--critical); }
   .bubble .mono { font-family: 'Consolas','Monaco',monospace; font-size: 12px; }
+  .bubble.handoff { background: var(--inprogress-bg); border: 1px dashed var(--inprogress); font-size: 12px; }
+  .bubble.handoff.looped { background: var(--critical-bg); border-color: var(--critical); color: var(--critical); }
+  .run-foot { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 12px; color: var(--muted); }
+  .run-foot .vbtn { cursor: pointer; border: 1px solid var(--border); background: var(--surface2); border-radius: 6px; padding: 1px 8px; font-size: 13px; }
+  .run-foot .vbtn.on { border-color: var(--inprogress); background: var(--inprogress-bg); }
   .meta-line { font-size: 12px; color: var(--text-muted); }
 
   .hidden { display: none !important; }
@@ -272,6 +277,7 @@
       <div class="run-row2">
         <label class="check" title="Persist this conversation in the DB and replay it to the model each turn so it can reference earlier turns."><input type="checkbox" id="r-memory" checked> 🧠 Memory</label>
         <label class="check"><input type="checkbox" id="r-write"> Allow write tools</label>
+        <label class="check" title="When an agent ends with a HANDOFF directive, automatically run the next agent on it. Loops (ping-pong / runaway depth) are detected and stop the chain."><input type="checkbox" id="r-chain"> 🔀 Auto-chain handoffs</label>
         <span class="write-warn hidden" id="r-write-warn">⚠ Write mode — HA config changes still route through draft PRs.</span>
         <div class="spacer"></div>
         <button class="btn btn-ghost hidden" id="r-stop">Stop</button>
@@ -613,6 +619,36 @@
     s.scrollTop = s.scrollHeight;
   }
 
+  // Per-run footer: outcome metrics + 👍/👎 verdict buttons (the feedback signal
+  // that drives the agent-improvement loop). No run_id (DB off / schema not yet
+  // applied) → metrics only, no buttons.
+  function renderRunFoot(d) {
+    const tok = (d.inputTokens != null || d.outputTokens != null)
+      ? ` · ${d.inputTokens ?? '?'}→${d.outputTokens ?? '?'} tok` : '';
+    const flags = [
+      d.toolErrors ? `${d.toolErrors} tool err` : '',
+      d.hitMaxTurns ? 'max turns' : '',
+      d.fabricated ? 'fabricated tool-call' : '',
+    ].filter(Boolean).join(' · ');
+    const stats = `${d.toolCalls || 0} tool calls${flags ? ' · ' + esc(flags) : ''}${tok}`;
+    const foot = el('div', 'run-foot');
+    foot.innerHTML = `<span>${esc(d.agent)} — ${stats}</span>`;
+    if (d.runId) {
+      const up = el('span', 'vbtn', '👍'), down = el('span', 'vbtn', '👎');
+      const send = (verdict, btn) => async () => {
+        up.classList.remove('on'); down.classList.remove('on'); btn.classList.add('on');
+        try {
+          await fetch(ORCH_BASE + '/api/runs/' + encodeURIComponent(d.runId) + '/verdict',
+            { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ verdict }) });
+        } catch { btn.classList.remove('on'); }
+      };
+      up.addEventListener('click', send('up', up));
+      down.addEventListener('click', send('down', down));
+      foot.appendChild(up); foot.appendChild(down);
+    }
+    document.getElementById('r-stream').appendChild(foot);
+  }
+
   document.getElementById('r-write').addEventListener('change', e =>
     document.getElementById('r-write-warn').classList.toggle('hidden', !e.target.checked));
 
@@ -625,6 +661,7 @@
     const model = document.getElementById('r-model').value;
     const write = document.getElementById('r-write').checked ? '1' : '0';
     const memory = document.getElementById('r-memory').checked ? '1' : '0';
+    const chain = document.getElementById('r-chain').checked ? '1' : '0';
 
     // Keep prior turns visible when continuing a conversation with memory on.
     if (memory === '1' && currentConversation) {
@@ -651,6 +688,7 @@
       + '&model=' + encodeURIComponent(model)
       + '&write=' + write
       + '&memory=' + memory
+      + '&chain=' + chain
       + '&servers=' + encodeURIComponent(selectedServers().join(','))
       + '&prompt=' + encodeURIComponent(prompt);
     if (memory === '1' && currentConversation) url += '&conversation=' + encodeURIComponent(currentConversation);
@@ -669,6 +707,17 @@
     es.addEventListener('tool_call', e => { const d = JSON.parse(e.data); streamBubble('tool', `<div class="bt-head">→ ${esc(d.name)}</div><div class="mono">${esc(JSON.stringify(d.args))}</div>`); });
     es.addEventListener('tool_result', e => { let r = JSON.parse(e.data).result || ''; if (r.length > 1500) r = r.slice(0, 1500) + '…'; streamBubble('toolres', esc(r)); });
     es.addEventListener('done', e => { const d = JSON.parse(e.data); if (d.note) streamBubble('text', `<span class="meta-line">(${esc(d.note)})</span>`); });
+    es.addEventListener('run', e => { renderRunFoot(JSON.parse(e.data)); });
+    es.addEventListener('handoff', e => {
+      const d = JSON.parse(e.data);
+      const arrow = (d.chain || [d.from, d.to]).map(esc).join(' → ');
+      if (d.looped) {
+        streamBubble('handoff looped', `🛑 handoff loop blocked: ${arrow}\n${esc(d.reason || '')}`);
+      } else {
+        const tail = d.willContinue ? ' — running it now…' : ' (auto-chain off — start it yourself to continue)';
+        streamBubble('handoff', `🔀 HANDOFF ${esc(d.from)} → ${esc(d.to)}: ${esc(d.task)}${tail}\nchain: ${arrow}`);
+      }
+    });
     es.addEventListener('end', () => { finish(); if (memory === '1') loadConversations(); });
     es.addEventListener('error', e => {
       if (e.data) { let m = 'error'; try { m = JSON.parse(e.data).error; } catch { /* keep */ } streamBubble('err', '⚠ ' + esc(m)); }
@@ -699,5 +748,6 @@
 
   initRunPanel().then(() => { if (currentConversation) renderHistory(currentConversation); });
 </script>
+<script src="/footer.js"></script>
 </body>
 </html>

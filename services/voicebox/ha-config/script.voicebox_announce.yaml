@@ -1,0 +1,137 @@
+# script.voicebox_announce — the JARVIS worker script.
+#
+# ⛔ THIS IS A MIRROR OF THE LIVE SCRIPT, NOT THE SOURCE OF TRUTH.
+#    script.voicebox_announce is a UI/storage script. Pull it with
+#    ha_config_get_script and edit from that; update this file to match.
+#    (This file drifted badly once already — wrong helper name, wrong play
+#    action, wrong repeat form.)
+#
+# Called by script.smart_announcement_universal_notifier, which passes
+# bluetts_speaker_entity_ids (kitchen + bathroom Music Assistant speakers).
+#
+# Flow (Voicebox /generate is async — see rest_command.voicebox.yaml):
+#   0. host gate — skip entirely if the Voicebox PC is powered off
+#   1. voicebox_generate                  -> id, status "generating"
+#   2. repeat/until voicebox_status(id) in (completed, failed)  (bounded, 25x2s)
+#   3. music_assistant.play_announcement    http://192.168.68.246:17600/audio/{id}
+#
+# Which clone speaks is chosen by input_select.jarvis_voice (see README
+# "Fish-sourced reference audio"):
+#   fish  -> 477cb61b-e7c2-43c9-bda9-5ebaf149e68c  (5 Fish-sourced samples)
+#   movie -> b5564e8f-5baa-457a-b5b1-6639be751237  (1 Iron Man scene clip)
+
+script:
+  voicebox_announce:
+    alias: Voicebox Announce (JARVIS)
+    description: >-
+      Synthesize text in the cloned JARVIS voice via the Voicebox container
+      (192.168.68.246:17600) and announce on given Music Assistant media players
+      (ducks + resumes). Async: generate -> poll history (until) ->
+      play_announcement. Skips entirely when the Voicebox host workstation is
+      powered off (sensor.officews_audio_default_device_state != ACTIVE).
+      English PoC.
+    icon: mdi:robot-happy
+    mode: queued
+    max: 5
+    fields:
+      message:
+        description: Text to speak
+        required: true
+        example: "Good evening, sir."
+      speakers:
+        description: Music Assistant media_player entity_ids
+        required: true
+        example: "['media_player.office_speaker_2']"
+      profile_id:
+        description: >-
+          Voicebox profile id. Omit to let input_select.jarvis_voice choose:
+          fish=477cb61b (Fish-sourced, 5 samples), movie=b5564e8f (Iron Man
+          clip, 1 sample).
+        default: b5564e8f-5baa-457a-b5b1-6639be751237
+      language:
+        description: Language code
+        default: en
+    sequence:
+      # 0 — host gate. Voicebox runs on the office workstation, so it dies with
+      #     that PC. Guards *direct* callers (dashboard button, dev tools); the
+      #     notifier gates on the same sensor in its choose condition, which is
+      #     what preserves the Google/UN fallback. See README "Availability".
+      - alias: Skip if the Voicebox host (OfficeWS) is powered off
+        if:
+          - condition: not
+            conditions:
+              - condition: state
+                entity_id: sensor.officews_audio_default_device_state
+                state: ACTIVE
+        then:
+          - action: system_log.write
+            data:
+              level: warning
+              logger: voicebox_announce
+              message: >-
+                Voicebox host OfficeWS is off (sensor={{
+                states('sensor.officews_audio_default_device_state') }}) -
+                skipping synthesis.
+          - stop: "voicebox host offline"
+
+      # 1 — kick off async synthesis
+      - alias: Kick off async synthesis
+        action: rest_command.voicebox_generate
+        data:
+          # A/B switch: input_select.jarvis_voice picks the clone. An explicitly
+          # passed profile_id still wins (the | default only fires when unset).
+          profile_id: >-
+            {{ profile_id | default('477cb61b-e7c2-43c9-bda9-5ebaf149e68c'
+               if is_state('input_select.jarvis_voice','fish')
+               else 'b5564e8f-5baa-457a-b5b1-6639be751237') }}
+          text: "{{ message }}"
+          language: "{{ language | default('en') }}"
+        response_variable: vb_gen
+        continue_on_error: true
+      - variables:
+          vb_id: >-
+            {% set c = vb_gen.content if vb_gen is defined and vb_gen is mapping else none %}{% if c is string %}{% set c = c | from_json %}{% endif %}{{ c.id if c is mapping and 'id' in c else '' }}
+          vb_status: generating
+
+      # 2 — poll until ready. repeat/until (not count + stop): a `stop` here
+      #     would end the whole script and skip playback.
+      - alias: Poll until synthesis completes (no stop - that would end the script)
+        repeat:
+          sequence:
+            - if:
+                - condition: template
+                  value_template: "{{ vb_id != '' }}"
+              then:
+                - action: rest_command.voicebox_status
+                  data:
+                    generation_id: "{{ vb_id }}"
+                  response_variable: vb_st
+                  continue_on_error: true
+                - variables:
+                    vb_status: >-
+                      {% set c = vb_st.content if vb_st is defined and vb_st is mapping else none %}{% if c is string %}{% set c = c | from_json %}{% endif %}{{ c.status if c is mapping and 'status' in c else 'generating' }}
+            - delay: "00:00:02"
+          until:
+            - condition: template
+              value_template: "{{ vb_id == '' or vb_status in ['completed','failed'] or repeat.index >= 25 }}"
+
+      # 3 — play on success; otherwise log (caller already sent non-voice targets)
+      - if:
+          - condition: template
+            value_template: "{{ vb_status == 'completed' and vb_id != '' }}"
+        then:
+          - repeat:
+              for_each: "{{ speakers | from_json if speakers is string else speakers }}"
+              sequence:
+                - action: music_assistant.play_announcement
+                  target:
+                    entity_id: "{{ repeat.item }}"
+                  data:
+                    url: "http://192.168.68.246:17600/audio/{{ vb_id }}"
+                  continue_on_error: true
+        else:
+          - action: system_log.write
+            data:
+              level: warning
+              logger: voicebox_announce
+              message: "Voicebox synthesis did not complete (status={{ vb_status }}, id={{ vb_id }})."

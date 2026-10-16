@@ -1,0 +1,32 @@
+# Quinn-HA — PR and config review. Read-only by design.
+x_mcp_servers: [ha-mcp, homeassistant, github]
+
+model:
+  default: gemini-3.1-pro-preview
+  provider: gemini
+
+mcp_servers:
+  ha-mcp:
+    trust: untrusted
+    tools:
+      exclude:
+        - "ha_config_set_*"
+        - "ha_config_remove_*"
+        - "ha_config_delete_*"
+        - "ha_set_*"
+        - "ha_remove_*"
+        - "ha_manage_*"
+        - "ha_call_service"
+        - "ha_call_event"
+        - "ha_bulk_control"
+        - "ha_restart"
+        - "ha_reload_core"
+        - "ha_import_blueprint"
+  homeassistant:
+    trust: untrusted
+
+quick_commands:
+  lp: "List the PRs awaiting review on the config repo (label status:needs-review)."
+  rp: "Review a PR. Run the ha-automation-review checklist on every changed YAML file, verify every entity reference against live state via ha-mcp, and give line-level feedback."
+  ap: "Approve the PR under review: post the approval with what you verified, add the agent:reviewer label, and drop status:needs-review."
+  rc: "Request changes on the PR under review: post specific file-and-line feedback and set status:changes-requested."

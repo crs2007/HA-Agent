@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "skills": {
+    "svg-animations": {
+      "source": "supermemoryai/skills",
+      "sourceType": "github",
+      "skillPath": "svg-animations/SKILL.md",
+      "computedHash": "f25711af04ba7a0f8e662f41cdf707423102eef303dfd3dc7d48d35bb83c7ec4"
+    },
+    "text-to-lottie": {
+      "source": "diffusionstudio/lottie",
+      "sourceType": "github",
+      "skillPath": "skills/text-to-lottie/SKILL.md",
+      "computedHash": "8a1a27b68662fd82a19dce4ff51aee8d10f4093277e1e265e5a591505146260c"
+    }
+  }
+}

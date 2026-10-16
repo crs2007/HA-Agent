@@ -87,25 +87,59 @@ class McpStdioClient {
   }
 
   async _init() {
-    await this._send('initialize', {
+    const res = await this._send('initialize', {
       protocolVersion: '2024-11-05',
       capabilities: {},
       clientInfo: { name: 'ha-agent-orchestrator', version: '1.0.0' },
     });
+    // What the server actually agreed to, not what we asked for. Recorded per
+    // spawn so "has this server moved to MCP 2026-07-28 yet?" is answered by
+    // data instead of by re-reading its source.
+    this.protocolVersion = res?.protocolVersion || null;
+    this.serverInfo = res?.serverInfo || null;
     this._notify('notifications/initialized', {});
-    const res = await this._send('tools/list', {});
-    this.tools = res.tools || [];
+    const list = await this._send('tools/list', {});
+    this.tools = list.tools || [];
   }
 
-  // Returns { text, isError } — flattens the MCP content array to a string the
-  // LLM can consume as a tool result.
+  // Returns { text, isError, durationMs, startedAt, argBytes, resultBytes,
+  // droppedBlocks } — flattens the MCP content array to a string the LLM can
+  // consume as a tool result, and measures the call.
+  //
+  // This is the one place every orchestrator tool call funnels through, so it
+  // is where latency is measured: one timer here covers all servers rather than
+  // per-provider instrumentation that would drift.
   async callTool(name, args) {
-    const res = await this._send('tools/call', { name, arguments: args || {} });
-    const text = (res.content || [])
-      .filter(c => c.type === 'text')
-      .map(c => c.text)
-      .join('\n');
-    return { text, isError: !!res.isError };
+    const startedAt = new Date();
+    const t0 = process.hrtime.bigint();
+    const durationMs = () => Number(process.hrtime.bigint() - t0) / 1e6;
+
+    let res;
+    try {
+      res = await this._send('tools/call', { name, arguments: args || {} });
+    } catch (err) {
+      // A transport failure is still a data point — often the most interesting
+      // one — so re-throw with the timing attached rather than losing it.
+      err.durationMs = durationMs();
+      err.startedAt = startedAt;
+      throw err;
+    }
+
+    const blocks = res.content || [];
+    const textBlocks = blocks.filter(c => c.type === 'text');
+    const text = textBlocks.map(c => c.text).join('\n');
+
+    return {
+      text,
+      isError: !!res.isError,
+      startedAt,
+      durationMs: durationMs(),
+      argBytes: args ? JSON.stringify(args).length : 0,
+      resultBytes: text.length,
+      // Non-text blocks (image/audio/resource) are dropped by the flattening
+      // above. Counting them makes that visible instead of silent.
+      droppedBlocks: blocks.length - textBlocks.length,
+    };
   }
 
   stop() {

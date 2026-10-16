@@ -214,6 +214,25 @@ app.post('/api/runs/:id/verdict', async (req, res) => {
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// Latency telemetry over a trailing window (schema 14). Percentiles are
+// computed in SQL, not here — the weekly audit triages these numbers, it never
+// derives them, so there is exactly one implementation of "p95".
+app.get('/api/telemetry', async (req, res) => {
+  if (!db.isAvailable()) return res.status(503).json({ error: 'memory DB unavailable' });
+  const days = Math.min(Math.max(Number(req.query.days) || 7, 1), 90);
+  try {
+    const [tools, runs, servers] = await Promise.all([
+      db.telemetry('chat.usp_Telemetry_ToolLatency', days),
+      db.telemetry('chat.usp_Telemetry_RunLatency', days),
+      db.telemetry('chat.usp_Telemetry_ServerStarts', days),
+    ]);
+    res.json({ days, generated_at: new Date().toISOString(), tools, runs, servers });
+  } catch (e) {
+    // A missing schema 14 is a setup problem, not a server fault — say which.
+    res.status(500).json({ error: e.message, hint: 'Apply tools/database/14_telemetry.sql' });
+  }
+});
+
 app.get('/api/agent-stream', async (req, res) => {
   const agent = req.query.agent || 'ha-task-manager';
   const provider = req.query.provider || 'ollama';
@@ -294,6 +313,11 @@ app.get('/api/agent-stream', async (req, res) => {
       sse('tools', { tools: tools.map(t => t.name) });
 
       let assistantText = '', toolCalls = 0, toolErrors = 0, hitMax = false, fabricated = false, usage = null;
+      let cliDurationMs = null, cliApiDurationMs = null;
+      // Our own wall clock for the run. chat.AgentRuns.created_at is the INSERT
+      // time (i.e. run END), so without this the elapsed time is unrecoverable.
+      const runStartedAt = new Date();
+      const runT0 = process.hrtime.bigint();
       for await (const ev of runAgent({
         provider, model, system, prompt: curPrompt, tools, history, callTool,
         // Used only by the claude-code provider (owns its own MCP loop): the gate
@@ -303,7 +327,14 @@ app.get('/api/agent-stream', async (req, res) => {
         if (ev.type === 'tool_call') toolCalls++;
         else if (ev.type === 'tool_result' && ev.isError) toolErrors++;
         else if (ev.type === 'warning') fabricated = true;
-        else if (ev.type === 'done') { usage = ev.usage; if (ev.note === 'max turns reached') hitMax = true; }
+        else if (ev.type === 'done') {
+          usage = ev.usage;
+          // claude-code only: the CLI measures its own turn. Kept alongside our
+          // wall clock so we can tell model time from tool time.
+          if (ev.cliDurationMs != null) cliDurationMs = ev.cliDurationMs;
+          if (ev.cliApiDurationMs != null) cliApiDurationMs = ev.cliApiDurationMs;
+          if (ev.note === 'max turns reached') hitMax = true;
+        }
         else if (ev.type === 'text' && ev.text) assistantText += (assistantText ? '\n' : '') + ev.text;
         sse(ev.type, ev);
       }
@@ -316,6 +347,7 @@ app.get('/api/agent-stream', async (req, res) => {
       // openai-compatible: prompt/completion_tokens; claude-code: input/output).
       const inputTokens  = usage ? (usage.input_tokens  ?? usage.prompt_tokens     ?? null) : null;
       const outputTokens = usage ? (usage.output_tokens ?? usage.completion_tokens ?? null) : null;
+      const runDurationMs = Number(process.hrtime.bigint() - runT0) / 1e6;
       let runId = null;
       try {
         runId = await db.recordRun({
@@ -323,9 +355,15 @@ app.get('/api/agent-stream', async (req, res) => {
           mode: allowWrites ? 'write' : 'read-only', servers: usedServers, prompt: curPrompt,
           toolCalls, toolErrors, hitMaxTurns: hitMax, fabricated, inputTokens, outputTokens,
           note: hitMax ? 'max turns reached' : null,
+          startedAt: runStartedAt, durationMs: Math.round(runDurationMs),
+          cliDurationMs, cliApiDurationMs,
         });
       } catch (e) { console.warn('[recordRun] outcome not persisted (schema 11 missing / DB down?):', e.message); }
-      sse('run', { runId, agent: curAgent, toolCalls, toolErrors, hitMaxTurns: hitMax, fabricated, inputTokens, outputTokens });
+      sse('run', {
+        runId, agent: curAgent, toolCalls, toolErrors, hitMaxTurns: hitMax, fabricated,
+        inputTokens, outputTokens,
+        durationMs: Math.round(runDurationMs), cliDurationMs, cliApiDurationMs,
+      });
       return assistantText;
     };
 

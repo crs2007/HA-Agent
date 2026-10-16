@@ -80,7 +80,7 @@ GO
 -- Returns the full updated row (same columns as usp_Task_GetById + plan_review_*).
 -- =============================================================================
 CREATE OR ALTER PROCEDURE dbo.usp_Task_SaveReview
-    @id                   CHAR(4),
+    @id                   VARCHAR(8),
     @plan_review          NVARCHAR(MAX),
     @plan_review_provider NVARCHAR(40),
     @plan_review_model    NVARCHAR(80),
@@ -178,7 +178,7 @@ GO
 
 -- usp_Task_Insert
 CREATE OR ALTER PROCEDURE dbo.usp_Task_Insert
-    @id          CHAR(4)       = NULL,
+    @id          VARCHAR(8)    = NULL,
     @title       NVARCHAR(500) = NULL,
     @description NVARCHAR(MAX) = NULL,
     @severity_id SMALLINT      = 2,          -- 2 = medium
@@ -246,7 +246,7 @@ GO
 
 -- usp_Task_Update
 CREATE OR ALTER PROCEDURE dbo.usp_Task_Update
-    @id          CHAR(4),
+    @id          VARCHAR(8),
     @title       NVARCHAR(500) = NULL,
     @description NVARCHAR(MAX) = NULL,
     @severity_id SMALLINT      = NULL,
@@ -416,7 +416,7 @@ GO
 
 -- usp_Task_GetById
 CREATE OR ALTER PROCEDURE dbo.usp_Task_GetById
-    @id CHAR(4)
+    @id VARCHAR(8)
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -525,7 +525,8 @@ BEGIN
         FROM dbo.Tasks t
         JOIN dbo._Severity sev ON sev.id = t.severity_id
         JOIN dbo._Status   sts ON sts.id = t.status_id
-        ORDER BY t.id;
+        -- Numeric, not lexical: as strings 'T1000' sorts BEFORE 'T999'.
+        ORDER BY CAST(SUBSTRING(t.id, 2, LEN(t.id) - 1) AS INT);
 
     END TRY
     BEGIN CATCH
@@ -538,7 +539,7 @@ GO
 
 -- usp_Task_Archive  (carry plan_review_* and FK IDs through to archive table)
 CREATE OR ALTER PROCEDURE dbo.usp_Task_Archive
-    @id              CHAR(4),
+    @id              VARCHAR(8),
     @archived_reason NVARCHAR(100) = 'manual'
 AS
 BEGIN

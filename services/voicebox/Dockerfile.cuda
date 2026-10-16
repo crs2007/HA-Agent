@@ -1,0 +1,186 @@
+# ============================================================
+# Voicebox — NVIDIA CUDA build for the GTX 1080 Ti (Pascal / sm_61)
+#
+# Derived from upstream Dockerfile @ f2cf2a7. Upstream ships only `cpu` and
+# `rocm` variants; this adds the missing `cuda` one.
+#
+# Why this file exists instead of a plain overlay:
+#   Upstream's backend/requirements.txt asks for a bare `torch>=2.2.0`, so pip
+#   resolves the newest wheel. PyTorch dropped sm_61 in 2.8, so the default
+#   build yields a torch that refuses the 1080 Ti. The cuda branch below pins
+#   torch 2.7.1+cu126 (the last line supporting Pascal) and enforces it via a
+#   constraints file so no later `pip install` can drag it forward.
+#
+#   2.7.1 also happens to sit inside hume-tada's torch>=2.7,<2.8 pin.
+#
+# Pascal note: torch 2.7.1's arch list is sm_50..sm_90 — it has no sm_61 cubin.
+# The GPU works via CUDA's forward minor-version binary compatibility (an sm_60
+# cubin runs on a 6.1 device). Verified: 3.4 GB VRAM, RTF ~1.8.
+# Upstream's check_cuda_compatibility() does a literal `sm_61 in arch_list`
+# test, so it logs "not supported" and tags the health label
+# "[UNSUPPORTED - see logs]". That warning is cosmetic — get_device() keys off
+# torch.cuda.is_available() alone, so CUDA is still used. Ignore it.
+#
+#   docker compose -f upstream/docker-compose.yml -f docker-compose.cuda.yml up -d --build
+# ============================================================
+
+# Top-level ARG so it is visible to all stages.
+ARG PYTORCH_VARIANT=cpu
+
+# === Stage 1: Build frontend ===
+FROM oven/bun:1 AS frontend
+
+WORKDIR /build
+
+# Copy workspace config and frontend source
+COPY package.json bun.lock CHANGELOG.md ./
+COPY app/ ./app/
+COPY web/ ./web/
+
+# Strip workspaces not needed for web build, and fix trailing comma
+RUN sed -i '/"tauri"/d; /"landing"/d' package.json && \
+    sed -i -z 's/,\n  ]/\n  ]/' package.json
+RUN bun install --no-save
+# Build frontend (skip tsc — upstream has pre-existing type errors)
+RUN cd web && bunx --bun vite build
+
+
+# === Stage 2: Build Python dependencies ===
+FROM python:3.11-slim AS backend-builder
+
+# Re-declare ARG inside the stage (Docker scoping requirement).
+ARG PYTORCH_VARIANT=cpu
+
+WORKDIR /build
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir --upgrade pip
+
+COPY backend/requirements.txt .
+
+# ROCm wheel index. Default 6.3 (RDNA1/2/3); set ROCM_VERSION=7.2 for RDNA4.
+ARG ROCM_VERSION=6.3
+
+# CUDA wheel index. 126 = cu126, the newest index still carrying torch 2.7.x.
+ARG CUDA_VERSION=126
+
+# Empty by default so the cpu/rocm variants are byte-for-byte upstream.
+RUN touch /etc/pip-constraints.txt
+
+# For ROCm, make the PyTorch ROCm index primary so every install below resolves
+# torch to ROCm wheels instead of the default CUDA build.
+RUN if [ "$PYTORCH_VARIANT" = "rocm" ]; then \
+      pip install --no-cache-dir --prefix=/install \
+        --index-url "https://download.pytorch.org/whl/rocm${ROCM_VERSION}" \
+        torch torchaudio && \
+      printf '[global]\nindex-url = https://download.pytorch.org/whl/rocm%s\nextra-index-url = https://pypi.org/simple\n' "$ROCM_VERSION" > /etc/pip.conf; \
+    fi
+
+# For CUDA, same trick, but additionally pin torch to the last Pascal-capable
+# release. The constraints file is what actually holds the line — the index
+# alone would not stop a later resolve from picking a newer wheel.
+RUN if [ "$PYTORCH_VARIANT" = "cuda" ]; then \
+      printf 'torch==2.7.1\ntorchaudio==2.7.1\n' > /etc/pip-constraints.txt && \
+      pip install --no-cache-dir --prefix=/install \
+        --index-url "https://download.pytorch.org/whl/cu${CUDA_VERSION}" \
+        -c /etc/pip-constraints.txt torch torchaudio && \
+      printf '[global]\nindex-url = https://download.pytorch.org/whl/cu%s\nextra-index-url = https://pypi.org/simple\n' "$CUDA_VERSION" > /etc/pip.conf; \
+    fi
+
+RUN pip install --no-cache-dir --prefix=/install -c /etc/pip-constraints.txt -r requirements.txt
+RUN pip install --no-cache-dir --prefix=/install --no-deps chatterbox-tts
+RUN pip install --no-cache-dir --prefix=/install --no-deps hume-tada
+RUN pip install --no-cache-dir --prefix=/install -c /etc/pip-constraints.txt \
+    git+https://github.com/QwenLM/Qwen3-TTS.git
+
+# Fail the build rather than ship a CPU-only or mis-pinned torch. We check the
+# version and the CUDA build tag (12.6) — NOT torch.cuda.get_arch_list(), which
+# returns [] with no GPU driver present (there is none during `docker build`).
+# The real "does this GPU work" check runs at runtime in deploy.ps1, which
+# execs with --gpus and asserts torch.cuda.is_available() on the 1080 Ti.
+RUN if [ "$PYTORCH_VARIANT" = "cuda" ]; then \
+      PYTHONPATH=/install/lib/python3.11/site-packages \
+      python -c "import torch; v=torch.__version__; assert v.startswith('2.7.1'), 'expected torch 2.7.1, got '+v; assert (torch.version.cuda or '').startswith('12.6'), 'expected a cu126 build, got cuda='+str(torch.version.cuda)+' (a CPU wheel leaked in)'; print('torch pin OK:', v, 'cuda', torch.version.cuda)"; \
+    fi
+
+
+# === Stage 3: Runtime ===
+FROM python:3.11-slim
+
+# Create non-root user; the entrypoint joins GPU device groups at runtime.
+RUN groupadd -r voicebox && \
+    useradd -r -g voicebox -m -s /bin/bash voicebox
+
+WORKDIR /app
+
+# Install only runtime system dependencies (gosu drops root in the entrypoint)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg \
+    curl \
+    gosu \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy installed Python packages from builder stage
+COPY --from=backend-builder /install /usr/local
+
+# Copy backend application code
+COPY --chown=voicebox:voicebox backend/ /app/backend/
+
+# Upstream bug #3: /transcribe is broken for EVERY Whisper size on this image.
+# backends/pytorch_backend.py does a bare
+#   WhisperForConditionalGeneration.from_pretrained(model_name)
+# then `.to(self.device)`. With transformers 4.57 + accelerate installed,
+# from_pretrained materializes weights lazily on the meta device, and a plain
+# .to() cannot move meta tensors — so loading raises "Cannot copy out of meta
+# tensor; no data!" and inference raises "Tensor on device meta is not on the
+# expected device cuda:0!". Both surface as HTTP 500 from /transcribe.
+#
+# Forcing low_cpu_mem_usage=False materializes the weights eagerly, which is
+# what the following .to(device) already assumes. Verified: whisper-turbo
+# returns real Hebrew after this change.
+#
+# The `grep -q` guard makes this fail loudly if upstream ever reformats the
+# call, rather than silently shipping a broken /transcribe again.
+RUN grep -q 'WhisperForConditionalGeneration.from_pretrained(model_name)' \
+        /app/backend/backends/pytorch_backend.py && \
+    sed -i 's/WhisperForConditionalGeneration.from_pretrained(model_name)/WhisperForConditionalGeneration.from_pretrained(model_name, low_cpu_mem_usage=False)/' \
+        /app/backend/backends/pytorch_backend.py
+
+# Copy built frontend from frontend stage
+COPY --from=frontend --chown=voicebox:voicebox /build/web/dist /app/frontend/
+
+# Create data directories owned by non-root user
+RUN mkdir -p /app/data/generations /app/data/profiles /app/data/cache \
+    && chown -R voicebox:voicebox /app/data
+
+# Pre-create the HuggingFace cache mountpoint owned by voicebox. The compose
+# file mounts a named volume here; Docker inherits this dir's ownership when it
+# initializes the (empty) volume on first mount. Without this the volume is
+# created root-owned and the gosu-dropped voicebox user cannot write model
+# downloads — generation fails with "Permission denied: .../huggingface/hub".
+RUN mkdir -p /home/voicebox/.cache/huggingface \
+    && chown -R voicebox:voicebox /home/voicebox/.cache
+
+# Expose the API port
+EXPOSE 17493
+
+# Health check — auto-restart if the server hangs
+HEALTHCHECK --interval=30s --timeout=10s --retries=3 --start-period=60s \
+    CMD curl -f http://localhost:17493/health || exit 1
+
+# Entrypoint: drop root, run as the voicebox user.
+#
+# Upstream COPYs scripts/rocm-entrypoint.sh here, but its .dockerignore excludes
+# scripts/ — so that COPY cannot resolve and the upstream image fails to build at
+# all (reported as of f2cf2a7). We inline the entrypoint instead of un-ignoring
+# the file: rocm-entrypoint.sh exists only to join the groups owning /dev/kfd and
+# /dev/dri, which do not exist on NVIDIA, so its loop is a no-op for us and all
+# that remains is the gosu drop.
+RUN printf '#!/bin/sh\nset -e\nexec gosu voicebox "$@"\n' > /usr/local/bin/entrypoint.sh \
+    && chmod 755 /usr/local/bin/entrypoint.sh
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "17493"]

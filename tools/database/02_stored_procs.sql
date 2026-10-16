@@ -16,16 +16,20 @@ GO
 -- =============================================================================
 -- SP 1: usp_Task_GetNextId  (internal helper — called by usp_Task_Insert)
 -- Scans both Tasks and TasksArchive to find the highest numeric suffix,
--- returns T + (max+1) zero-padded to 3 digits as an OUTPUT parameter.
+-- returns T + (max+1) as an OUTPUT parameter — zero-padded to 3 digits below
+-- 1000, natural width above it (so T999 is followed by T1000).
 -- =============================================================================
 CREATE OR ALTER PROCEDURE dbo.usp_Task_GetNextId
-    @next_id CHAR(4) OUTPUT
+    @next_id VARCHAR(8) OUTPUT
 AS
 BEGIN
     SET NOCOUNT ON;
     DECLARE @max_num INT;
 
-    SELECT @max_num = MAX(CAST(SUBSTRING(id, 2, 3) AS INT))
+    -- LEN(id) - 1 takes the whole numeric suffix whatever its width. A hardcoded
+    -- length of 3 here would read 'T1000' as 100, compute a LOWER max than
+    -- reality, and hand back an already-issued ID that fails on the PK.
+    SELECT @max_num = MAX(CAST(SUBSTRING(id, 2, LEN(id) - 1) AS INT))
     FROM (
         SELECT id FROM dbo.Tasks
         UNION ALL
@@ -34,10 +38,13 @@ BEGIN
 
     SET @max_num = ISNULL(@max_num, 0);
 
-    IF @max_num >= 999
-        THROW 50001, 'Task ID space T001-T999 exhausted. Extend the schema to support wider IDs.', 1;
+    IF @max_num >= 99999
+        THROW 50001, 'Task ID space T001-T99999 exhausted. Extend the schema to support wider IDs.', 1;
 
-    SET @next_id = 'T' + RIGHT('000' + CAST(@max_num + 1 AS VARCHAR(3)), 3);
+    SET @next_id = 'T' + CASE
+        WHEN @max_num + 1 <= 999 THEN RIGHT('000' + CAST(@max_num + 1 AS VARCHAR(5)), 3)
+        ELSE CAST(@max_num + 1 AS VARCHAR(5))
+    END;
 END
 GO
 
@@ -51,7 +58,7 @@ GO
 -- Returns the full inserted row with severity/status as string names.
 -- =============================================================================
 CREATE OR ALTER PROCEDURE dbo.usp_Task_Insert
-    @id          CHAR(4)       = NULL,
+    @id          VARCHAR(8)    = NULL,
     @title       NVARCHAR(500) = NULL,
     @description NVARCHAR(MAX) = NULL,
     @severity_id SMALLINT      = 2,          -- 2 = medium
@@ -125,7 +132,7 @@ GO
 -- Returns the updated row. Raises error 50002 if the task is not found.
 -- =============================================================================
 CREATE OR ALTER PROCEDURE dbo.usp_Task_Update
-    @id          CHAR(4),
+    @id          VARCHAR(8),
     @title       NVARCHAR(500) = NULL,
     @description NVARCHAR(MAX) = NULL,
     @severity_id SMALLINT      = NULL,
@@ -264,7 +271,7 @@ GO
 -- Raises 50002 if the task is not found.
 -- =============================================================================
 CREATE OR ALTER PROCEDURE dbo.usp_Task_Delete
-    @id CHAR(4)
+    @id VARCHAR(8)
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -304,7 +311,7 @@ GO
 -- Raises 50002 if the task is not found.
 -- =============================================================================
 CREATE OR ALTER PROCEDURE dbo.usp_Task_Archive
-    @id              CHAR(4),
+    @id              VARCHAR(8),
     @archived_reason NVARCHAR(100) = 'manual'
 AS
 BEGIN
@@ -391,7 +398,7 @@ GO
 -- Returns severity / status as string names via JOIN.
 -- =============================================================================
 CREATE OR ALTER PROCEDURE dbo.usp_Task_GetById
-    @id CHAR(4)
+    @id VARCHAR(8)
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -545,7 +552,8 @@ BEGIN
         FROM dbo.Tasks t
         JOIN dbo._Severity sev ON sev.id = t.severity_id
         JOIN dbo._Status   sts ON sts.id = t.status_id
-        ORDER BY t.id;
+        -- Numeric, not lexical: as strings 'T1000' sorts BEFORE 'T999'.
+        ORDER BY CAST(SUBSTRING(t.id, 2, LEN(t.id) - 1) AS INT);
 
     END TRY
     BEGIN CATCH
@@ -585,7 +593,7 @@ GO
 -- Returns the full audit trail for a task (including after deletion).
 -- =============================================================================
 CREATE OR ALTER PROCEDURE dbo.usp_Audit_GetByTaskId
-    @task_id CHAR(4)
+    @task_id VARCHAR(8)
 AS
 BEGIN
     SET NOCOUNT ON;

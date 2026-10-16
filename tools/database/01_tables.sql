@@ -53,7 +53,7 @@ GO
 -- Note: [plan] and [source] are bracketed — reserved/future-reserved in T-SQL
 -- =============================================================================
 CREATE TABLE dbo.Tasks (
-    id           CHAR(4)       NOT NULL,
+    id           VARCHAR(8)    NOT NULL,
     title        NVARCHAR(500) NULL,
     description  NVARCHAR(MAX) NULL,
     severity_id  SMALLINT      NOT NULL DEFAULT 2,    -- FK → _Severity (2 = medium)
@@ -69,7 +69,11 @@ CREATE TABLE dbo.Tasks (
     updated_at   DATETIME2(3)  NOT NULL DEFAULT SYSUTCDATETIME(),
 
     CONSTRAINT PK_Tasks          PRIMARY KEY (id),
-    CONSTRAINT CK_Tasks_id_fmt   CHECK (id LIKE 'T[0-9][0-9][0-9]'),
+    -- 3 digits keeps every historical ID valid; 4-5 give headroom to T99999.
+    -- T-SQL LIKE has no quantifiers, so the widths are spelled out.
+    CONSTRAINT CK_Tasks_id_fmt   CHECK (id LIKE 'T[0-9][0-9][0-9]'
+                                     OR id LIKE 'T[0-9][0-9][0-9][0-9]'
+                                     OR id LIKE 'T[0-9][0-9][0-9][0-9][0-9]'),
     CONSTRAINT CK_Tasks_category CHECK (category IN ('automation','script','fix','dashboard','config','feature')),
     CONSTRAINT CK_Tasks_agent    CHECK (agent    IN ('unassigned','ha-developer','ha-reviewer','ha-reviver','ha-dashboard-designer','ha-task-manager')),
     CONSTRAINT FK_Tasks_severity_id FOREIGN KEY (severity_id) REFERENCES dbo._Severity(id),
@@ -83,7 +87,7 @@ GO
 -- PK on id prevents the same task ID from being archived twice.
 -- =============================================================================
 CREATE TABLE dbo.TasksArchive (
-    id              CHAR(4)       NOT NULL,
+    id              VARCHAR(8)    NOT NULL,
     title           NVARCHAR(500) NULL,
     description     NVARCHAR(MAX) NULL,
     severity_id     SMALLINT      NOT NULL,
@@ -115,7 +119,7 @@ GO
 -- =============================================================================
 CREATE TABLE dbo.TasksAudit (
     audit_id   BIGINT        NOT NULL IDENTITY(1,1),
-    task_id    CHAR(4)       NOT NULL,
+    task_id    VARCHAR(8)    NOT NULL,
     action     NVARCHAR(20)  NOT NULL,   -- INSERT | UPDATE | DELETE | ARCHIVE | DIRECT_DML_BLOCKED
     field_name NVARCHAR(60)  NULL,       -- NULL for whole-row events (INSERT/DELETE/ARCHIVE)
     old_value  NVARCHAR(MAX) NULL,

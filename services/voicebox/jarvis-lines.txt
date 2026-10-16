@@ -1,0 +1,38 @@
+# Reference lines for the Fish-sourced JARVIS clone (fish-samples.ps1).
+#
+# These become BOTH the audio Chatterbox clones from AND the reference_text it
+# aligns against — so the text here must match the speech exactly. Since we
+# author it, that match is exact by construction (no Whisper step, no
+# transcription error). That was the failure mode that killed the Hebrew
+# attempt; see README.md "Hebrew: tested and rejected".
+#
+# Selection rules:
+#   - 8-15 s spoken. MEASURED: Fish renders ~7 words/second on this voice —
+#     noticeably faster than the movie JARVIS — so that means ~55-90 words per
+#     line, not the ~30 you would guess. An earlier, shorter draft of these
+#     lines came back at only 4.6 s each. Hard gate is 2-30 s, but Chatterbox
+#     captures prosody better from longer references, so aim for the middle.
+#   - Calm, declarative, unhurried. No questions, no exclamations — reference
+#     prosody is inherited by everything the clone later says, and every real
+#     announcement is a calm statement of fact.
+#   - Domain-matched to actual HA announcements (doors, climate, presence,
+#     power, arrivals) so the clone is tuned for what we synthesize.
+#   - Phonetically diverse; few digits (TTS number normalization adds noise).
+#
+# Lines starting with # and blank lines are ignored.
+
+Good evening, sir. The house is secure, and all exterior doors are locked for the night. The alarm is armed, the garage is closed, and I have dimmed the lighting throughout the ground floor as you prefer.
+
+The front door has been standing open for the last several minutes, and the evening air is cooling the hallway considerably. You may wish to attend to it before the heating begins working against you.
+
+All systems are operating within normal parameters. Every sensor is reporting, the network is stable, and I have nothing further of consequence to bring to your attention at this time.
+
+I have taken the liberty of adjusting the climate in the living room, since the temperature had drifted rather further than you normally tolerate. It should be comfortable again within a quarter of an hour.
+
+There is movement at the front gate, sir. I am bringing the camera feed up for you now, and I shall continue watching the approach until you tell me otherwise.
+
+Power consumption is running considerably higher than usual this evening. The water heater appears to be responsible, though the oven has also been drawing steadily for the better part of an hour.
+
+Welcome home. I have restored the lighting to your preferred evening settings throughout the house, unlocked the interior doors, and resumed the music exactly where you left it this morning.
+
+A gentle reminder, sir: the washing machine finished its cycle nearly an hour ago and remains unattended. I would not normally mention it, but the forecast suggests you will want the line free by morning.

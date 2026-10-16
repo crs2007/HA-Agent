@@ -1,0 +1,18 @@
+# Dev — automations, scripts, YAML fixes. Write-capable.
+#
+# x_mcp_servers is a selector, not a Hermes key: deploy.ps1 expands each name
+# from hermes/config/mcp-servers.yaml, then merges anything under mcp_servers:
+# below as a per-profile override.
+x_mcp_servers: [ha-mcp, homeassistant, github, context7]
+
+model:
+  default: gemini-3.1-pro-preview
+  provider: gemini
+
+quick_commands:
+  ca: "Create a new Home Assistant automation. Follow the ha-coding-conventions and ha-automation-review skills. Show me the YAML before applying anything."
+  cs: "Create a new Home Assistant script. Follow the ha-coding-conventions skill. Show me the YAML before applying anything."
+  fa: "Diagnose and fix a broken automation, script or entity. Read live state via ha-mcp first, then show me the fix before applying it."
+  wp: "List the open watchman PRs on the config repo, let me pick one, then implement the fix and mark it ready for review. Follow the ha-pr-review skill for the handoff rules."
+  cv: "Run Home Assistant config validation via ha-mcp and report any issues."
+  rf: "Safe refactor: rename an entity or restructure config. Grep every consumer first, change, then verify zero remaining references."

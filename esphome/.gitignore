@@ -1,0 +1,5 @@
+# ESPHome build + secrets — never commit
+.venv/
+.esphome/
+**/secrets.yaml
+*.bin

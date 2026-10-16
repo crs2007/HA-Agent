@@ -1,0 +1,21 @@
+# A/B toggle for the Voicebox (JARVIS) TTS branch in
+# script.smart_announcement_universal_notifier.
+#
+# Mirrors input_boolean.use_bluetts. When off, the notifier keeps its existing
+# Google/Alexa behaviour, so the feature is reversible from the UI without
+# touching the script.
+#
+# NOTE: this toggle is only one of two gates. Even with it on, the JARVIS branch
+# also requires the Voicebox host PC to be powered on
+# (sensor.officews_audio_default_device_state == ACTIVE). See README
+# "Availability". Toggling this off is the safe way to test the fallback path —
+# it exercises the same `default:` branch as the host gate.
+#
+# Paste into the live HA configuration.yaml under the existing `input_boolean:`
+# key (use_bluetts is already there). The live helper was created via the UI, so
+# `initial:` does not apply to it.
+
+input_boolean:
+  use_voicebox_jarvis:
+    name: Use Voicebox (JARVIS)
+    icon: mdi:robot-outline

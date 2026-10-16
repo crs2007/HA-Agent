@@ -32,6 +32,13 @@ const AGENTS_HTML    = path.join(__dirname, '..', '_bmad', 'bmm', 'tasks', 'ha-a
 const CONFIG_FILE    = path.join(__dirname, '..', '_bmad', 'bmm', 'config.yaml');
 const SCHEDULED_LOGS = path.join(__dirname, 'scheduled', 'logs');
 
+// ── Site footer + changelog (shared across the board and the console) ────────
+const CHANGELOG_HTML = path.join(__dirname, '..', '_bmad', 'bmm', 'tasks', 'ha-changelog.html');
+const FOOTER_JS      = path.join(__dirname, '..', '_bmad', 'bmm', 'tasks', 'footer.js');
+const REPO           = 'crs2007/HA-Agent';
+const REPO_URL       = `https://github.com/${REPO}`;
+const toDateStr      = d => (d ? new Date(d).toISOString().slice(0, 10) : null);
+
 // Static per-agent presentation (icon + one-line role). Merged with the
 // model/displayName/title parsed from config.yaml's custom_agents block so
 // config.yaml stays the single source of truth for roster membership.
@@ -138,7 +145,8 @@ async function getPool() {
 // ----------------------------------------------------------------------------
 
 // Convert a DB result row to the JSON shape the API has always returned.
-// CHAR(4) columns may right-pad with spaces in some driver configurations.
+// id is VARCHAR(8) since 13_widen_task_id.sql; the trim is kept because rows
+// written while it was CHAR(4) may still right-pad under some driver configs.
 function rowToTask(row) {
   return {
     id:                   (row.id || '').trim(),
@@ -200,6 +208,54 @@ app.use((req, res, next) => {
 
 // Serve the task board HTML UI (unchanged)
 app.get('/', (req, res) => res.sendFile(HTML_FILE));
+
+// ── Shared footer + hidden changelog page (both pages link here) ─────────────
+// /footer.js is injected by both the board and the console; /changelog is the
+// hidden page the footer's version number links to.
+app.get('/footer.js', (req, res) => res.sendFile(FOOTER_JS));
+app.get('/changelog', (req, res) => res.sendFile(CHANGELOG_HTML));
+
+// GET /api/version — newest release (footer version + release date) + repo info.
+// Degrades cleanly (still returns repo) so the footer renders before the
+// 12_releases_changelog.sql migration has been applied.
+app.get('/api/version', async (req, res) => {
+  try {
+    const db     = await getPool();
+    const result = await db.request().execute('dbo.usp_Release_GetLatest');
+    const row    = result.recordset[0] || {};
+    res.json({
+      version:     row.version || null,
+      releaseDate: toDateStr(row.release_date),
+      summary:     row.summary || null,
+      repo:        REPO,
+      repoUrl:     REPO_URL,
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message, repo: REPO, repoUrl: REPO_URL });
+  }
+});
+
+// GET /api/changelog — every release (newest first) with its changes grouped by
+// component scope, for the /changelog page accordion.
+app.get('/api/changelog', async (req, res) => {
+  try {
+    const db                  = await getPool();
+    const result              = await db.request().execute('dbo.usp_Release_GetAll');
+    const [releases, changes] = result.recordsets;
+    const byRelease = (changes || []).reduce((acc, c) => {
+      (acc[c.release_id] ||= []).push({ scope: c.scope, summary: c.summary, detail: c.detail || '' });
+      return acc;
+    }, {});
+    res.json((releases || []).map(r => ({
+      version: r.version,
+      date:    toDateStr(r.release_date),
+      summary: r.summary || '',
+      changes: byRelease[r.id] || [],
+    })));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
 
 // ============================================================================
 // Agent Console — read-only observability page + its data endpoints.

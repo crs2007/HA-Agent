@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HA Agent — Changelog</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0f1117;
+    --surface: #1a1d27;
+    --surface2: #22263a;
+    --border: #2e3350;
+    --text: #e2e8f0;
+    --text-muted: #8892a4;
+    --accent: #6366f1;
+    --accent-hover: #818cf8;
+
+    /* per-scope accent dots (mirror the board's severity palette) */
+    --agents: #6366f1;
+    --board: #22c55e;
+    --dashboard: #a78bfa;
+    --config: #eab308;
+    --database: #f97316;
+    --docs: #3b82f6;
+  }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: var(--bg); color: var(--text);
+    min-height: 100vh; font-size: 14px;
+  }
+
+  .header {
+    background: var(--surface); border-bottom: 1px solid var(--border);
+    padding: 16px 24px; display: flex; align-items: center; gap: 16px;
+    flex-wrap: wrap; position: sticky; top: 0; z-index: 100;
+  }
+  .header h1 {
+    font-size: 18px; font-weight: 700;
+    display: flex; align-items: center; gap: 8px; flex-shrink: 0;
+  }
+  .header h1 span { font-size: 20px; }
+  .nav-links { display: flex; gap: 8px; }
+  .nav-link {
+    color: var(--text-muted); text-decoration: none; font-weight: 600;
+    font-size: 13px; border: 1px solid var(--border); padding: 6px 12px;
+    border-radius: 6px; white-space: nowrap; transition: color .15s, border-color .15s;
+  }
+  .nav-link:hover { color: var(--text); border-color: var(--accent); }
+  .spacer { flex: 1; }
+
+  .wrap { max-width: 860px; margin: 0 auto; padding: 24px; }
+
+  /* ── Release accordion ── */
+  .release {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; margin-bottom: 14px; overflow: hidden;
+  }
+  .release-head {
+    display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
+    padding: 16px 20px; cursor: pointer; user-select: none;
+  }
+  .release-head:hover { background: var(--surface2); }
+  .release-head .ver { font-size: 16px; font-weight: 700; color: var(--text); }
+  .release-head .date { font-size: 12px; color: var(--text-muted); }
+  .release-head .summary { font-size: 13px; color: var(--text-muted); flex: 1; min-width: 180px; }
+  .release-head .chev { color: var(--text-muted); transition: transform .15s; flex-shrink: 0; }
+  .release.open .release-head .chev { transform: rotate(90deg); }
+
+  .release-body { display: none; padding: 0 20px 16px; }
+  .release.open .release-body { display: block; }
+
+  .scope-group { margin-top: 14px; }
+  .scope-group:first-child { margin-top: 6px; }
+  .scope-title {
+    font-size: 11px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: .5px; color: var(--text-muted);
+    display: flex; align-items: center; gap: 7px; margin-bottom: 8px;
+  }
+  .scope-title .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+
+  .change { padding: 8px 0 8px 16px; border-left: 2px solid var(--border); margin-bottom: 6px; }
+  .change .ch-summary { font-size: 13.5px; color: var(--text); font-weight: 600; }
+  .change .ch-detail { font-size: 13px; color: var(--text-muted); margin-top: 4px; line-height: 1.5; }
+
+  .empty, .error { color: var(--text-muted); padding: 40px 0; text-align: center; }
+  .error { color: #ef4444; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1><span>📜</span> Changelog</h1>
+  <nav class="nav-links">
+    <a class="nav-link" href="/">📋 Task Board</a>
+    <a class="nav-link" href="/agents">🤖 Agent Console</a>
+  </nav>
+  <div class="spacer"></div>
+  <a class="nav-link" href="https://github.com/crs2007/HA-Agent" target="_blank" rel="noopener">GitHub ↗</a>
+</div>
+
+<div class="wrap">
+  <div id="releases"><div class="empty">Loading changelog…</div></div>
+</div>
+
+<script>
+  // Scope → display label + colour var. Unknown scopes fall back to the accent.
+  const SCOPES = {
+    agents:    { label: 'Agents',    color: 'var(--agents)' },
+    board:     { label: 'Board',     color: 'var(--board)' },
+    dashboard: { label: 'Dashboard', color: 'var(--dashboard)' },
+    config:    { label: 'Config',    color: 'var(--config)' },
+    database:  { label: 'Database',  color: 'var(--database)' },
+    docs:      { label: 'Docs',      color: 'var(--docs)' },
+  };
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function renderRelease(rel, isLatest) {
+    // Group this release's changes by scope, preserving the server's order.
+    const groups = {};
+    const order = [];
+    (rel.changes || []).forEach(c => {
+      if (!groups[c.scope]) { groups[c.scope] = []; order.push(c.scope); }
+      groups[c.scope].push(c);
+    });
+
+    const groupsHtml = order.map(scope => {
+      const meta = SCOPES[scope] || { label: scope, color: 'var(--accent)' };
+      const items = groups[scope].map(c =>
+        '<div class="change">' +
+          '<div class="ch-summary">' + esc(c.summary) + '</div>' +
+          (c.detail ? '<div class="ch-detail">' + esc(c.detail) + '</div>' : '') +
+        '</div>'
+      ).join('');
+      return '<div class="scope-group">' +
+        '<div class="scope-title"><span class="dot" style="background:' + meta.color + '"></span>' +
+          esc(meta.label) + '</div>' + items + '</div>';
+    }).join('') || '<div class="empty" style="padding:16px 0">No itemised changes recorded.</div>';
+
+    const div = document.createElement('div');
+    div.className = 'release' + (isLatest ? ' open' : '');
+    div.innerHTML =
+      '<div class="release-head">' +
+        '<span class="chev">▶</span>' +
+        '<span class="ver">v' + esc(rel.version) + '</span>' +
+        '<span class="date">' + esc(rel.date || '') + '</span>' +
+        '<span class="summary">' + esc(rel.summary || '') + '</span>' +
+      '</div>' +
+      '<div class="release-body">' + groupsHtml + '</div>';
+
+    div.querySelector('.release-head').addEventListener('click', () => div.classList.toggle('open'));
+    return div;
+  }
+
+  fetch('/api/changelog')
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(list => {
+      const root = document.getElementById('releases');
+      root.innerHTML = '';
+      if (!Array.isArray(list) || list.length === 0) {
+        root.innerHTML = '<div class="empty">No releases recorded yet.</div>';
+        return;
+      }
+      list.forEach((rel, i) => root.appendChild(renderRelease(rel, i === 0)));
+    })
+    .catch(e => {
+      document.getElementById('releases').innerHTML =
+        '<div class="error">Could not load the changelog (' + esc(e.message) + ').<br>' +
+        'Has the 12_releases_changelog.sql migration been applied?</div>';
+    });
+</script>
+
+<script src="/footer.js"></script>
+</body>
+</html>

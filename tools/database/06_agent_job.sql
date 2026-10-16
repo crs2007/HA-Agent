@@ -29,7 +29,7 @@ EXEC sp_add_jobstep
     @subsystem     = N'TSQL',
     @database_name = N'TaskManager',
     @command       = N'
-DECLARE @id   CHAR(4);
+DECLARE @id   VARCHAR(8);
 DECLARE @n    INT = 0;
 
 DECLARE cur CURSOR LOCAL FAST_FORWARD FOR

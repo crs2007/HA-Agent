@@ -1,0 +1,54 @@
+# MCP servers for every Hermes profile in this repo.
+#
+# Secrets are ${env:VAR} references only — real values live in /opt/data/.env
+# inside the hermes_data volume, which is never committed. See hermes/README.md.
+#
+# Ported from the repo-root .mcp.json. Two changes matter:
+#   1. ha-mcp, homeassistant and github were reached through the `mcp-remote`
+#      stdio proxy. All three are natively HTTP, so Hermes connects with `url:`
+#      directly — removing the >30s mcp-remote cold start that capped eval scores.
+#   2. mssql runs off the read-only repo mount and reaches SQL Server over TCP
+#      (host.docker.internal:1434) instead of a Windows named pipe.
+#
+# Not ported: proxmox (Python venv on E:\GitHub\ProxmoxMCP-Plus) and immich
+# (dotnet on E:\GitHub\ImmichMCP) are host-only runtimes with no container
+# equivalent; ssh is excluded (it fails to connect). Those stay on Claude Code
+# on the host until each is re-hosted as an HTTP MCP server.
+
+mcp_servers:
+  ha-mcp:
+    url: "http://homeassistant.local:9583/private_${HA_MCP_PATH_TOKEN}"
+    timeout: 120
+    connect_timeout: 60
+
+  homeassistant:
+    url: "http://homeassistant.local:8123/api/mcp"
+    headers:
+      Authorization: "Bearer ${HASS_TOKEN}"
+
+  github:
+    url: "https://api.githubcopilot.com/mcp/"
+    headers:
+      Authorization: "Bearer ${GITHUB_TOKEN}"
+
+  mssql:
+    command: node
+    args: ["/opt/repo/tools/mssql-mcp-server.js"]
+    env:
+      MSSQL_SERVER: "host.docker.internal"
+      MSSQL_PORT: "1434"
+      MSSQL_DATABASE: "TaskManager"
+      MSSQL_USER: "HA_Task_DBAccess"
+      MSSQL_PASSWORD: "${MSSQL_PASSWORD}"
+
+  tavily:
+    command: npx
+    args: ["-y", "tavily-mcp@latest"]
+    env:
+      TAVILY_API_KEY: "${TAVILY_API_KEY}"
+
+  context7:
+    command: npx
+    args: ["-y", "@upstash/context7-mcp"]
+    env:
+      CONTEXT7_API_KEY: "${CONTEXT7_API_KEY}"

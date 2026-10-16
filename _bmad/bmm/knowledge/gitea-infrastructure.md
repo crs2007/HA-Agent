@@ -43,8 +43,8 @@ Key settings are set through `GITEA__section__KEY` env vars in `docker-compose.y
 
 ## Backups
 
-- **Weekly:** `/etc/cron.d/gitea-dump` runs `/usr/local/sbin/gitea-dump.sh` on Sunday at 03:30. It writes to `/opt/gitea/data/backups/gitea-dump-*.zip`, keeps the last 4, and logs to `/var/log/gitea-dump.log`.
-- **Off-box copy (Google Drive):** after each dump, the same script runs `rclone copy` of the newest zip to `gdrive:Backups/gitea` and prunes files there older than 60 days.
+- **Daily:** `/etc/cron.d/gitea-dump` runs `/usr/local/sbin/gitea-dump.sh` every day at 03:30. It writes to `/opt/gitea/data/backups/gitea-dump-*.zip`, keeps the last 7, and logs to `/var/log/gitea-dump.log`.
+- **Off-box copy (Google Drive):** after each dump, the same script runs `rclone copy` of the newest zip to `gdrive:Backups/gitea` and prunes files there older than 30 days.
   - The remote name `gdrive` uses `scope=drive.file`, so rclone only sees the files it created. Its config is in `/root/.config/rclone/rclone.conf` inside the LXC.
   - If the remote isn't configured, the script only writes the local dump and logs "not configured".
   - One-time OAuth setup: run `rclone authorize` on the PC; steps are in `services/gitea/README.md` → "Google Drive backup".

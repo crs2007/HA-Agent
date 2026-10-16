@@ -968,6 +968,8 @@ function sorted(arr) {
     let va = a[sortCol], vb = b[sortCol];
     if (sortCol === 'severity') { va = SEVERITY_ORDER[va] ?? 99; vb = SEVERITY_ORDER[vb] ?? 99; }
     if (sortCol === 'log_count') { va = Number(va); vb = Number(vb); }
+    // Compare the numeric suffix: as strings 'T1000' sorts before 'T999'.
+    if (sortCol === 'id') { va = Number(String(va).slice(1)); vb = Number(String(vb).slice(1)); }
     if (typeof va === 'string') return va.localeCompare(vb) * sortDir;
     return (va - vb) * sortDir;
   });
@@ -1679,5 +1681,6 @@ function renderCards() {
 // Init
 load();
 </script>
+<script src="/footer.js"></script>
 </body>
 </html>

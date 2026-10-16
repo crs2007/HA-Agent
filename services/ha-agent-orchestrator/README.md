@@ -158,11 +158,22 @@ ownership-chained `chat.usp_*` procedures (granted to `TaskAppRole`).
 ## Safety
 
 - **Read-only by default.** `write=1` is required to expose mutating tools. With
-  many servers an allowlist doesn't scale, so read-only is decided by a
-  **name heuristic** (`isReadOnlyTool` in `providers.js`): get/list/search/read/
-  eval/history/stats/… count as reads; everything else (set/create/delete/
-  restart/`call_service`, `execute_statement`, …) is a write, hidden unless
-  `write=1`. Default-deny — an unrecognized name is treated as a write.
+  many servers an allowlist doesn't scale, so `isReadOnlyTool` (`providers.js`)
+  decides in two steps:
+  1. **The tool's declared `annotations.readOnlyHint`**, when the server ships
+     one. This is the real MCP primitive and it always wins. Both of our servers
+     declare it — `mssql` on all 15 tools, `ha-mcp` on all 85 — so for them the
+     classification is now the server's stated contract, not a guess.
+  2. **A name heuristic**, as a fallback for servers that declare nothing:
+     get/list/search/read/eval/history/stats/… count as reads; everything else
+     (set/create/delete/restart/`call_service`, `execute_statement`, …) is a
+     write. Default-deny — an unrecognized name is treated as a write.
+
+  A `readOnlyHint: true` is a promise the *server* must keep. `execute_query`
+  declares it and enforces it in `assertSelectOnly()`
+  (`tools/mssql-mcp-server.js`): the query must start with `SELECT`/`WITH` and
+  contain no write keyword anywhere, so a batch like
+  `SELECT 1; DELETE FROM dbo.Tasks` is refused rather than executed.
 - The system prompt still enforces the live-instance-first / draft-PR rule for any
   HA config change when writes are enabled.
 - Agent loops are bounded (`MAX_TURNS = 8` in `providers.js`).

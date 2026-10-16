@@ -1,0 +1,51 @@
+---
+# NVIDIA CUDA overlay for Voicebox — GTX 1080 Ti on 192.168.68.246.
+#
+# Upstream ships only docker-compose.rocm.yml; this is the missing NVIDIA one.
+# Modelled on the ROCm overlay, but NVIDIA under Docker Desktop/WSL2 is wired
+# through deploy.resources.reservations.devices rather than ROCm's explicit
+# /dev/kfd + /dev/dri device mounts.
+#
+# Do not run this by hand — use deploy.ps1, which stages Dockerfile.cuda into
+# the upstream tree and fixes PATH for docker credentials. Underlying command:
+#   docker compose -f upstream/docker-compose.yml -f docker-compose.cuda.yml up -d --build
+#
+# Relative paths below resolve against the FIRST -f file's directory (upstream/).
+
+services:
+  voicebox:
+    build:
+      context: .
+      # Staged into upstream/ by deploy.ps1 (must live inside the build context).
+      dockerfile: Dockerfile.cuda
+      args:
+        PYTORCH_VARIANT: cuda
+        # cu126 is the newest wheel index still carrying torch 2.7.x, the last
+        # release supporting Pascal/sm_61. Do not bump without re-running the
+        # GPU spike — cu128 wheels are torch>=2.8 and drop the 1080 Ti.
+        CUDA_VERSION: ${CUDA_VERSION:-126}
+
+    # !override replaces the base list rather than appending to it; without it
+    # compose would try to publish 17600 twice (base binds 127.0.0.1 only).
+    # HA lives on another host (Proxmox VM 102), so this must not be loopback.
+    ports: !override
+      - "17600:17493"
+
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+      # Pascal has no bf16 and weak fp16 — keep matmuls in fp32.
+      - NVIDIA_TF32_OVERRIDE=0
+      - PYTORCH_CUDA_ALLOC_CONF=garbage_collection_threshold:0.8,max_split_size_mb:512
+
+    deploy:
+      resources:
+        limits:
+          cpus: '6'
+          # Host has 128 GB; models are large and the 8 GB default is tight.
+          memory: 16G
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

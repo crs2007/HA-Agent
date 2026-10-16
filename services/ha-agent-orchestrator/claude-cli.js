@@ -177,6 +177,19 @@ function translateObj(obj, names) {
   return out;
 }
 
+// The CLI's own `result` event already measures the turn — `duration_ms` is the
+// wall clock it saw, `duration_api_ms` the part spent waiting on the model. The
+// gap between them is roughly local+MCP tool time, which is the number the
+// telemetry loop cares about. Free to collect; we only have to stop dropping it.
+function cliTiming(obj) {
+  const wall = Number(obj.duration_ms);
+  const api  = Number(obj.duration_api_ms);
+  const out = {};
+  if (Number.isFinite(wall)) out.cliDurationMs = wall;
+  if (Number.isFinite(api))  out.cliApiDurationMs = api;
+  return out;
+}
+
 // ── One-shot mode (default): spawn `claude --print` per run ──────────────────
 async function* runClaudeCodeOneShot({ model, system, prompt, tools = [], history = [], allowWrites = false, servers = [] }) {
   const runner = resolveRunner();
@@ -214,7 +227,7 @@ async function* runClaudeCodeOneShot({ model, system, prompt, tools = [], histor
 
   try {
     const names = new Map();
-    let usage = null, note;
+    let usage = null, note, timing = null;
 
     const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
     for await (const line of rl) {
@@ -225,6 +238,7 @@ async function* runClaudeCodeOneShot({ model, system, prompt, tools = [], histor
       for (const ev of translateObj(obj, names)) yield ev;
       if (obj.type === 'result') {
         usage = obj.usage || null;
+        timing = cliTiming(obj);
         if (obj.is_error || (obj.subtype && obj.subtype !== 'success')) note = obj.subtype || 'error';
       }
     }
@@ -234,7 +248,7 @@ async function* runClaudeCodeOneShot({ model, system, prompt, tools = [], histor
       const detail = stderr.trim().slice(0, 500) || `exit ${code}`;
       throw new Error(`claude-code CLI failed (${detail}). Is \`claude\` installed and logged in?`);
     }
-    yield { type: 'done', usage, ...(note ? { note } : {}) };
+    yield { type: 'done', usage, ...timing, ...(note ? { note } : {}) };
   } finally {
     fs.promises.unlink(mcpConfig).catch(() => {});
   }
@@ -321,7 +335,7 @@ class WarmProc {
   async *turn(promptText) {
     const release = await this._acquireLock();
     const names = new Map();
-    let usage = null, note;
+    let usage = null, note, timing = null;
     try {
       if (this.dead) { yield { type: 'done', usage: null, note: 'warm-process-exited' }; return; }
       this.turns++;
@@ -332,11 +346,12 @@ class WarmProc {
         for (const ev of translateObj(obj, names)) yield ev;
         if (obj.type === 'result') {
           usage = obj.usage || null;
+          timing = cliTiming(obj);
           if (obj.is_error || (obj.subtype && obj.subtype !== 'success')) note = obj.subtype || 'error';
           break;
         }
       }
-      yield { type: 'done', usage, ...(note ? { note } : {}) };
+      yield { type: 'done', usage, ...timing, ...(note ? { note } : {}) };
     } finally {
       release();
     }

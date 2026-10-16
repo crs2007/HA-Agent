@@ -1,0 +1,8 @@
+# Upstream is cloned at a pinned commit by deploy.ps1, not vendored.
+upstream/
+# Generated audio (bind-mounted by the base compose file).
+output/
+audition/
+# Fish Audio API key (fish-samples.ps1). Never commit — rotate at
+# fish.audio/app/api-keys/ once the one-time sample pull is done.
+.env

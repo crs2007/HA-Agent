@@ -1,0 +1,67 @@
+# How JARVIS folds into script.smart_announcement_universal_notifier (v1.3.1).
+#
+# ⛔ PULL THE LIVE SCRIPT FIRST (ha_config_get_script) and edit from that — this
+#    is a mirror of the live branch, not a source of truth. It has drifted
+#    before (referenced input_boolean.use_voicebox, media_player.play_media,
+#    and an inlined poll loop — all wrong).
+#
+# JARVIS voice profile_id (built from Demo B / Iron Man scene t=457s):
+#   b5564e8f-5baa-457a-b5b1-6639be751237
+#
+# Placement: inside the existing "Via Universal Notifier and BlueTTS" branch,
+# this is the FIRST `choose` option, ahead of the BlueTTS one — so English +
+# toggle-on + host-up routes to JARVIS and everything else is untouched.
+#
+# Live delegates the three synthesis steps to script.voicebox_announce rather
+# than inlining them (see script.voicebox_announce.yaml).
+#
+# The notifier already computes `bluetts_speaker_entity_ids` (kitchen + bathroom
+# Music Assistant speakers). JARVIS plays on the same set — reused as-is.
+
+# --- first branch inside the choose: (before the BlueTTS branch) ---
+- conditions:
+    - condition: template
+      # English only, toggle on, Voicebox host powered on, and at least one
+      # local speaker available.
+      #
+      # The host clause is the fail-safe: Voicebox runs on the office
+      # workstation and dies with it. `is_state(..., 'ACTIVE')` fails closed —
+      # any other state (unavailable / unknown / DISABLED) skips JARVIS. When
+      # this whole condition is false the choose falls to its `default:`, which
+      # sends universal_notifier.send with **all_targets** (voice included), so
+      # nothing is lost and there's no ~14s synthesis stall.
+      value_template: >-
+        {{ not (message | regex_search('[֐-׿]'))
+           and states('input_boolean.use_voicebox_jarvis') == 'on'
+           and is_state('sensor.officews_audio_default_device_state', 'ACTIVE')
+           and 'media_player' in (bluetts_speaker_entity_ids | string) }}
+  sequence:
+    - alias: JARVIS via Voicebox on local speakers
+      action: script.voicebox_announce
+      data:
+        message: "{{ message }}"          # English: raw message, no nikud needed
+        speakers: "{{ bluetts_speaker_entity_ids }}"
+        profile_id: b5564e8f-5baa-457a-b5b1-6639be751237
+        language: en
+      continue_on_error: true
+    # Mobile/Telegram still go through UN (voice handled by Voicebox + Alexa),
+    # exactly like the BlueTTS branch below it.
+    - alias: Mobile and Telegram via UN (voice handled by Voicebox and Alexa)
+      if:
+        - condition: template
+          value_template: "{{ all_targets_nonvoice | length > 0 }}"
+      then:
+        - action: universal_notifier.send
+          data:
+            message: "{{ message }}"
+            targets: "{{ all_targets_nonvoice }}"
+            priority: "{{ priority | default(false) }}"
+            skip_greeting: "{{ skip_greeting | default(priority | default(false)) }}"
+            target_data: "{{ final_target_data }}"
+          continue_on_error: true
+
+# ⚠️ Known gap: this branch calls script.voicebox_announce with
+# continue_on_error: true and never re-checks the result. If the host is UP but
+# the container is down, synthesis fails and the voice announcement is lost for
+# that call (mobile/Telegram still go out). The host gate only covers the
+# PC-is-off case. See README "Availability" / "Fallback".

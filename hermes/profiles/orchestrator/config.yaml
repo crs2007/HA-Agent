@@ -1,0 +1,26 @@
+# Orchestrator — decomposes goals into tasks and routes them. Never implements.
+#
+# The board is the only thing it touches. No ha-mcp, no github, no web: the
+# anti-temptation shape the Hermes kanban docs prescribe for orchestrators,
+# applied here to the MSSQL board instead.
+x_mcp_servers: [mssql]
+
+model:
+  default: gemini-3.1-pro-preview
+  provider: gemini
+
+agent:
+  # Explicitly stripped so "I will just fix it myself" is not reachable.
+  disabled_toolsets: [terminal, file, code, web, browser]
+
+delegation:
+  # Without Hermes Kanban there is no dispatcher, so cross-agent work runs as
+  # in-process subagents. These are NOT durable: a restart strands them. Durable
+  # dispatch is what adopting Kanban would buy — see hermes/README.md.
+  max_concurrent_children: 3
+  max_spawn_depth: 1
+  orchestrator_enabled: true
+
+quick_commands:
+  dg: "Decompose a goal into tasks. For each: the goal, the context a fresh agent needs to start, the owner, and how we will know it is done. Show me the plan before writing any task to the board."
+  rt: "Re-route the unassigned or misrouted tasks on the board and explain each decision."

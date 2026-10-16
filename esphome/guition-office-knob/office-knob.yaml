@@ -1,0 +1,999 @@
+# =============================================================================
+# Guition JC3636K518C-I-YR1  (Waveshare ESP32-S3-Knob-Touch-LCD-1.8 clone)
+# Office control panel v4 — "Neon Glass" redesign. ESP32-S3 side (display+touch+knob).
+#
+#   Home (two-tone neon clock) | Media (album art) | Sensors | Weather | Controls
+#   Real LVGL pages with slide transitions over a deep-blue→black gradient.
+#   Persistent overlay (title + page dots) on the LVGL top_layer.
+#
+#   KNOB is CONTEXTUAL (relative on_clockwise/on_anticlockwise):
+#     Home    → display brightness      Media   → active-player volume
+#     Sensors → cycle temp/hum/lux/pres  Controls→ move tile focus
+#   A transient HUD shows the value; every turn gives a haptic tick.
+#
+#   Media follows whichever office player is PLAYING (Arylic/Echo/TV) = "Auto".
+#   Album art via online_image (RGB565). Screensaver dims after 45s idle.
+#
+# Design language emulates MichalZaniewicz/esphome-guition-jc3636k718c-va
+# (a DIFFERENT board — look only). Pins/display validated from KrX3D for THIS board.
+# NOTE: audio/speaker live on the board's SECOND chip (ESP32-U4WDH), not here.
+# Updates go OTA: `esphome run office-knob.yaml --device guition-office-knob.local`
+# =============================================================================
+
+substitutions:
+  name: guition-office-knob
+  friendly_name: "Office Knob"
+  ha_base: "http://homeassistant.local:8123"         # for album-art proxy URLs
+  # ---- Media (Auto): the three office players the Media screen can follow ----
+  mp_arylic: media_player.arylic_a30
+  mp_echo: media_player.sharon_s_echo_show_5_2nd_gen
+  mp_tv: media_player.office_tv_3
+  # ---- Controls tiles ----
+  fan_entity: fan.ceiling_fan_light                  # ctl0 Ceiling Fan
+  tile1_entity: light.zigbee_night_lamp              # ctl1 Night Lamp
+  tile2_entity: switch.local_office_floor_fan_plug   # ctl2 Floor Fan (tuya_local)
+  tile3_entity: light.zigbee_office_tv_outlet_l2     # ctl3 TV Backlight
+  # ---- Sensors screen sources ----
+  temp_entity: sensor.awtrix_1f8230_temperature
+  hum_entity: sensor.awtrix_1f8230_humidity
+  lux_entity: sensor.zigbee_presence_sensor_office_illuminance
+  presence_entity: binary_sensor.zigbee_presence_sensor_office_presence
+  weather_entity: weather.forecast_home
+  # ---- Office audio receiver power (subwoofer + Tasmota RCV). Scripts own the
+  #      entity list (single source of truth); knob reads state + calls a script.
+  audio_state_entity: switch.tasmotaofficercv_tasmota_office_rcv
+  audio_on_script: script.turn_on_office_audio_reciver
+  audio_off_script: script.turn_off_office_audio_reciver
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  platformio_options:
+    board_build.flash_mode: dio
+  on_boot:
+    - priority: -100
+      then:
+        - delay: 1s
+        - light.turn_on:
+            id: back_light
+            brightness: !lambda 'return id(cur_bri);'
+        - script.execute: update_overlay
+        - script.execute: render_sensor
+        - script.execute: render_ctrl_focus
+        - script.execute: screentime
+
+esp32:
+  board: esp32-s3-devkitc-1
+  flash_size: 16MB
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+external_components:
+  - source:
+      type: git
+      url: https://github.com/KrX3D/WaveShare-Knob-Esp32S3
+      ref: main
+    refresh: 1d
+    components: [rotary_encoder_custom]
+  # Haptic driver (LRA motor on the knob). If the board has no DRV2605 at i2c
+  # 0x5A the component simply marks itself failed at boot (harmless) — check the
+  # i2c scan in the boot log; if 0x5A is absent, delete this block + the drv2605:
+  # block + the haptic_tick calls.
+  - source: github://RAR/esphome-drv2605
+    components: [drv2605]
+    refresh: 0s
+
+logger:
+  level: INFO
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  fast_connect: true
+  ap:
+    ssid: "Office Knob Setup"
+
+captive_portal:
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+
+http_request:
+  timeout: 10s
+  verify_ssl: false
+
+time:
+  - platform: homeassistant
+    id: time_comp
+    timezone: Asia/Jerusalem
+
+spi:
+  id: display_qspi
+  type: quad
+  clk_pin: 13
+  data_pins: [15, 16, 17, 18]
+
+i2c:
+  sda: 11
+  scl: 12
+  scan: true
+  id: ic_bus
+
+# Haptic feedback motor (see external_components note above).
+drv2605:
+  id: haptic_driver
+  motor_type: LRA
+  library: 6
+  address: 0x5A
+
+output:
+  - platform: ledc
+    pin: GPIO47
+    id: backlight_pwm
+
+light:
+  - platform: monochromatic
+    output: backlight_pwm
+    name: "Display Backlight"
+    id: back_light
+    entity_category: config
+    restore_mode: ALWAYS_ON
+    default_transition_length: 200ms
+    initial_state:
+      brightness: 65%
+
+display:
+  - platform: mipi_spi
+    id: main_display
+    model: JC3636W518V2
+    data_rate: 80MHz
+    color_order: rgb
+    rotation: 0
+    cs_pin: 14
+    reset_pin: 21
+    invert_colors: true
+    auto_clear_enabled: false
+    update_interval: never
+    dimensions:
+      height: 360
+      width: 360
+
+touchscreen:
+  - platform: cst816
+    id: my_touchscreen
+    display: main_display
+    interrupt_pin: GPIO9
+    reset_pin: GPIO10
+    on_touch:
+      - script.execute: screentime      # any touch wakes + resets screensaver
+
+# ---------------------------------------------------------------------------
+# Album art (Auto: url swapped to the active player's entity_picture at runtime)
+# ---------------------------------------------------------------------------
+online_image:
+  - id: album_img
+    url: "${ha_base}/"          # dummy; replaced by set_url when a track plays
+    format: JPEG
+    type: RGB565
+    resize: 190x190
+    on_download_finished:
+      - lvgl.image.update:
+          id: album_img_w
+          src: album_img
+      - lvgl.widget.hide: art_placeholder
+    on_error:
+      - lvgl.widget.show: art_placeholder
+
+globals:
+  - { id: page_idx,   type: int,         initial_value: '0' }
+  - { id: sensor_idx, type: int,         initial_value: '0' }
+  - { id: ctrl_idx,   type: int,         initial_value: '0' }
+  - { id: cur_bri,    type: float,       initial_value: '0.65' }
+  - { id: cur_vol,    type: float,       initial_value: '0.3' }
+  - { id: rcv_on,     type: bool,        initial_value: 'true' }
+  # Media "Auto" state
+  - { id: active_mp,  type: std::string, initial_value: '"${mp_arylic}"' }
+  - { id: mp_playing, type: bool,        initial_value: 'false' }
+  - { id: mp_dur,     type: float,       initial_value: '0' }
+  - { id: mp_pos,     type: float,       initial_value: '0' }
+  - { id: mp_pos_ms,  type: uint32_t,    initial_value: '0' }
+  # Sensor value strings (shared by Home chips + Sensors screen)
+  - { id: sen_temp,   type: std::string, initial_value: '"--"' }
+  - { id: sen_hum,    type: std::string, initial_value: '"--"' }
+  - { id: sen_lux,    type: std::string, initial_value: '"--"' }
+  - { id: sen_pres,   type: std::string, initial_value: '"--"' }
+
+# ---------------------------------------------------------------------------
+# Rotary knob → contextual, per screen. Relative CW/CCW steps (not absolute).
+# ---------------------------------------------------------------------------
+sensor:
+  - platform: rotary_encoder_custom
+    name: "Office Knob"
+    id: rotary_counter
+    internal: true
+    pin_a: 8
+    pin_b: 7
+    min_value: -100000
+    max_value: 100000
+    restore_mode: ALWAYS_ZERO
+    on_clockwise:
+      - script.execute:
+          id: knob_turn
+          dir: 1
+    on_anticlockwise:
+      - script.execute:
+          id: knob_turn
+          dir: -1
+
+  # ---- Sensors screen sources ----
+  - platform: homeassistant
+    id: s_temp
+    entity_id: ${temp_entity}
+    on_value:
+      then:
+        - lambda: 'id(sen_temp) = std::to_string((int)x) + "°C";'
+        - lvgl.label.update: { id: home_temp, text: !lambda 'return id(sen_temp);' }
+        - script.execute: render_sensor
+  - platform: homeassistant
+    id: s_hum
+    entity_id: ${hum_entity}
+    on_value:
+      then:
+        - lambda: 'id(sen_hum) = std::to_string((int)x) + "%";'
+        - lvgl.label.update: { id: home_hum, text: !lambda 'return id(sen_hum);' }
+        - script.execute: render_sensor
+  - platform: homeassistant
+    id: s_lux
+    entity_id: ${lux_entity}
+    on_value:
+      then:
+        - lambda: 'id(sen_lux) = std::to_string((int)x) + " lx";'
+        - script.execute: render_sensor
+
+  # ---- Weather (live attributes) ----
+  - platform: homeassistant
+    id: w_temp
+    entity_id: ${weather_entity}
+    attribute: temperature
+    on_value:
+      then:
+        - lvgl.label.update: { id: wx_temp, text: !lambda 'return std::to_string((int)x) + "°";' }
+        - lvgl.label.update: { id: home_out_temp, text: !lambda 'return std::to_string((int)x) + "°";' }
+  - platform: homeassistant
+    id: w_hum
+    entity_id: ${weather_entity}
+    attribute: humidity
+    on_value:
+      then:
+        - lvgl.label.update: { id: wx_hum, text: !lambda 'return std::to_string((int)x) + "%";' }
+  - platform: homeassistant
+    id: w_wind
+    entity_id: ${weather_entity}
+    attribute: wind_speed
+    on_value:
+      then:
+        - lvgl.label.update: { id: wx_wind, text: !lambda 'return std::to_string((int)x) + " kmh";' }
+
+  # ---- Media (Auto): volume / position / duration for each candidate player ----
+  - platform: homeassistant
+    id: vol_arylic
+    entity_id: ${mp_arylic}
+    attribute: volume_level
+    on_value:
+      then:
+        - if:
+            condition: { lambda: 'return id(active_mp) == "${mp_arylic}";' }
+            then: [ lambda: 'if (!isnan(x)) id(cur_vol) = x;' ]
+  - platform: homeassistant
+    id: vol_echo
+    entity_id: ${mp_echo}
+    attribute: volume_level
+    on_value:
+      then:
+        - if:
+            condition: { lambda: 'return id(active_mp) == "${mp_echo}";' }
+            then: [ lambda: 'if (!isnan(x)) id(cur_vol) = x;' ]
+  - platform: homeassistant
+    id: vol_tv
+    entity_id: ${mp_tv}
+    attribute: volume_level
+    on_value:
+      then:
+        - if:
+            condition: { lambda: 'return id(active_mp) == "${mp_tv}";' }
+            then: [ lambda: 'if (!isnan(x)) id(cur_vol) = x;' ]
+
+  - platform: homeassistant
+    id: pos_arylic
+    entity_id: ${mp_arylic}
+    attribute: media_position
+    on_value: { then: [ if: { condition: { lambda: 'return id(active_mp) == "${mp_arylic}";' }, then: [ lambda: 'id(mp_pos)=x; id(mp_pos_ms)=millis();' ] } ] }
+  - platform: homeassistant
+    id: pos_echo
+    entity_id: ${mp_echo}
+    attribute: media_position
+    on_value: { then: [ if: { condition: { lambda: 'return id(active_mp) == "${mp_echo}";' }, then: [ lambda: 'id(mp_pos)=x; id(mp_pos_ms)=millis();' ] } ] }
+  - platform: homeassistant
+    id: pos_tv
+    entity_id: ${mp_tv}
+    attribute: media_position
+    on_value: { then: [ if: { condition: { lambda: 'return id(active_mp) == "${mp_tv}";' }, then: [ lambda: 'id(mp_pos)=x; id(mp_pos_ms)=millis();' ] } ] }
+
+  - platform: homeassistant
+    id: dur_arylic
+    entity_id: ${mp_arylic}
+    attribute: media_duration
+    on_value: { then: [ if: { condition: { lambda: 'return id(active_mp) == "${mp_arylic}";' }, then: [ lambda: 'id(mp_dur)=x;' ] } ] }
+  - platform: homeassistant
+    id: dur_echo
+    entity_id: ${mp_echo}
+    attribute: media_duration
+    on_value: { then: [ if: { condition: { lambda: 'return id(active_mp) == "${mp_echo}";' }, then: [ lambda: 'id(mp_dur)=x;' ] } ] }
+  - platform: homeassistant
+    id: dur_tv
+    entity_id: ${mp_tv}
+    attribute: media_duration
+    on_value: { then: [ if: { condition: { lambda: 'return id(active_mp) == "${mp_tv}";' }, then: [ lambda: 'id(mp_dur)=x;' ] } ] }
+
+# ---------------------------------------------------------------------------
+# HA text/state → labels
+# ---------------------------------------------------------------------------
+text_sensor:
+  - platform: homeassistant
+    id: presence_state
+    entity_id: ${presence_entity}
+    on_value:
+      then:
+        - lambda: 'id(sen_pres) = (x == "on") ? std::string("Occupied") : std::string("Empty");'
+        - script.execute: render_sensor
+        - lambda: |-
+            bool on = (x == "on");
+            lv_obj_set_style_bg_color(id(home_dot), lv_color_hex(on ? 0x00E676 : 0x3A4657), 0);
+            lv_label_set_text(id(home_presence), on ? "present" : "away");
+            lv_obj_set_style_text_color(id(ov_presence), lv_color_hex(on ? 0x00E676 : 0x3A4657), 0);
+
+  - platform: homeassistant
+    id: weather_state
+    entity_id: ${weather_entity}
+    on_value:
+      then:
+        - lambda: |-
+            std::string c = x, label = x;
+            const char* ic = "\U000F0599";                 // default: sunny
+            if      (c=="partlycloudy"){label="Partly Cloudy"; ic="\U000F0595";}
+            else if (c=="clear-night") {label="Clear Night";   ic="\U000F0594";}
+            else if (c=="cloudy")      {label="Cloudy";        ic="\U000F0590";}
+            else if (c=="sunny")       {label="Sunny";         ic="\U000F0599";}
+            else if (c=="rainy")       {label="Rainy";         ic="\U000F0597";}
+            else if (c=="pouring")     {label="Pouring";       ic="\U000F0596";}
+            else if (c=="lightning" || c=="lightning-rainy"){label="Storm"; ic="\U000F0593";}
+            else if (c=="windy" || c=="windy-variant"){label="Windy"; ic="\U000F059D";}
+            else if (c=="fog")         {label="Fog";           ic="\U000F0591";}
+            else if (c=="snowy" || c=="snowy-rainy"){label="Snowy"; ic="\U000F0598";}
+            else if (c=="hail")        {label="Hail";          ic="\U000F0F30";}
+            lv_label_set_text(id(wx_cond), label.c_str());
+            lv_label_set_text(id(wx_icon), ic);
+            lv_label_set_text(id(home_out_icon), ic);
+
+  # ---- Office audio receiver power → Media power pill ----
+  - platform: homeassistant
+    id: rcv_state
+    entity_id: ${audio_state_entity}
+    on_value:
+      then:
+        - lambda: |-
+            bool on = (x == std::string("on"));
+            id(rcv_on) = on;
+            lv_label_set_text(id(power_label), on ? "Audio ON" : "Audio OFF");
+            lv_obj_set_style_bg_color(id(power_btn), lv_color_hex(on ? 0x14612E : 0x5A1414), 0);
+
+  # ---- Controls tiles: colour the circle by on/off state ----
+  - platform: homeassistant
+    id: fan_state
+    entity_id: ${fan_entity}
+    on_value:
+      then: [ lambda: 'lv_obj_set_style_bg_color(id(ctl0), lv_color_hex(x=="on"?0x14612E:0x111A2E), 0);' ]
+  - platform: homeassistant
+    id: tile1_state
+    entity_id: ${tile1_entity}
+    on_value:
+      then: [ lambda: 'lv_obj_set_style_bg_color(id(ctl1), lv_color_hex(x=="on"?0x14612E:0x111A2E), 0);' ]
+  - platform: homeassistant
+    id: tile2_state
+    entity_id: ${tile2_entity}
+    on_value:
+      then: [ lambda: 'lv_obj_set_style_bg_color(id(ctl2), lv_color_hex(x=="on"?0x14612E:0x111A2E), 0);' ]
+  - platform: homeassistant
+    id: tile3_state
+    entity_id: ${tile3_entity}
+    on_value:
+      then: [ lambda: 'lv_obj_set_style_bg_color(id(ctl3), lv_color_hex(x=="on"?0x14612E:0x111A2E), 0);' ]
+
+  # ---- Media (Auto): state picks the active player; title/artist/art follow it ----
+  - platform: homeassistant
+    id: st_arylic
+    entity_id: ${mp_arylic}
+    on_value: { then: [ script.execute: { id: media_state, who: "${mp_arylic}", st: !lambda 'return x;' } ] }
+  - platform: homeassistant
+    id: st_echo
+    entity_id: ${mp_echo}
+    on_value: { then: [ script.execute: { id: media_state, who: "${mp_echo}", st: !lambda 'return x;' } ] }
+  - platform: homeassistant
+    id: st_tv
+    entity_id: ${mp_tv}
+    on_value: { then: [ script.execute: { id: media_state, who: "${mp_tv}", st: !lambda 'return x;' } ] }
+
+  - platform: homeassistant
+    id: title_arylic
+    entity_id: ${mp_arylic}
+    attribute: media_title
+    on_value: { then: [ if: { condition: { lambda: 'return id(active_mp)=="${mp_arylic}";' }, then: [ lvgl.label.update: { id: m_title, text: !lambda 'return x.empty()?std::string("—"):x;' } ] } ] }
+  - platform: homeassistant
+    id: title_echo
+    entity_id: ${mp_echo}
+    attribute: media_title
+    on_value: { then: [ if: { condition: { lambda: 'return id(active_mp)=="${mp_echo}";' }, then: [ lvgl.label.update: { id: m_title, text: !lambda 'return x.empty()?std::string("—"):x;' } ] } ] }
+  - platform: homeassistant
+    id: title_tv
+    entity_id: ${mp_tv}
+    attribute: media_title
+    on_value: { then: [ if: { condition: { lambda: 'return id(active_mp)=="${mp_tv}";' }, then: [ lvgl.label.update: { id: m_title, text: !lambda 'return x.empty()?std::string("—"):x;' } ] } ] }
+
+  - platform: homeassistant
+    id: artist_arylic
+    entity_id: ${mp_arylic}
+    attribute: media_artist
+    on_value: { then: [ if: { condition: { lambda: 'return id(active_mp)=="${mp_arylic}";' }, then: [ lvgl.label.update: { id: m_artist, text: !lambda 'return x;' } ] } ] }
+  - platform: homeassistant
+    id: artist_echo
+    entity_id: ${mp_echo}
+    attribute: media_artist
+    on_value: { then: [ if: { condition: { lambda: 'return id(active_mp)=="${mp_echo}";' }, then: [ lvgl.label.update: { id: m_artist, text: !lambda 'return x;' } ] } ] }
+  - platform: homeassistant
+    id: artist_tv
+    entity_id: ${mp_tv}
+    attribute: media_artist
+    on_value: { then: [ if: { condition: { lambda: 'return id(active_mp)=="${mp_tv}";' }, then: [ lvgl.label.update: { id: m_artist, text: !lambda 'return x;' } ] } ] }
+
+  - platform: homeassistant
+    id: pic_arylic
+    entity_id: ${mp_arylic}
+    attribute: entity_picture
+    on_value: { then: [ if: { condition: { lambda: 'return id(active_mp)=="${mp_arylic}" && !x.empty();' }, then: [ script.execute: { id: set_album, url: !lambda 'return x;' } ] } ] }
+  - platform: homeassistant
+    id: pic_echo
+    entity_id: ${mp_echo}
+    attribute: entity_picture
+    on_value: { then: [ if: { condition: { lambda: 'return id(active_mp)=="${mp_echo}" && !x.empty();' }, then: [ script.execute: { id: set_album, url: !lambda 'return x;' } ] } ] }
+  - platform: homeassistant
+    id: pic_tv
+    entity_id: ${mp_tv}
+    attribute: entity_picture
+    on_value: { then: [ if: { condition: { lambda: 'return id(active_mp)=="${mp_tv}" && !x.empty();' }, then: [ script.execute: { id: set_album, url: !lambda 'return x;' } ] } ] }
+
+# ---------------------------------------------------------------------------
+# Clock tick + media progress arc
+# ---------------------------------------------------------------------------
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          auto now = id(time_comp).now();
+          if (!now.is_valid()) return;
+          lv_label_set_text(id(home_hh), now.strftime("%H:").c_str());
+          lv_label_set_text(id(home_mm), now.strftime("%M").c_str());
+          lv_label_set_text(id(home_date), now.strftime("%a %d %b").c_str());
+      # Media progress: interpolate position between HA pushes.
+      - lambda: |-
+          float prog = 0;
+          if (id(mp_dur) > 0) {
+            float pos = id(mp_pos);
+            if (id(mp_playing)) pos += (millis() - id(mp_pos_ms)) / 1000.0f;
+            prog = pos / id(mp_dur) * 100.0f;
+            if (prog < 0) prog = 0; if (prog > 100) prog = 100;
+          }
+          lv_arc_set_value(id(prog_arc), (int)prog);
+
+# ---------------------------------------------------------------------------
+# Scripts
+# ---------------------------------------------------------------------------
+script:
+  - id: update_overlay
+    then:
+      - lambda: |-
+          static const char* names[5] = { "Office", "Media", "Sensors", "Weather", "Controls" };
+          lv_obj_t* dots[5] = { id(dot0), id(dot1), id(dot2), id(dot3), id(dot4) };
+          int i = id(page_idx);
+          for (int k = 0; k < 5; k++) {
+            lv_obj_set_style_bg_color(dots[k], lv_color_hex(k==i ? 0x00E5FF : 0xFFFFFF), 0);
+            lv_obj_set_style_bg_opa(dots[k], k==i ? 255 : 60, 0);
+          }
+          lv_label_set_text(id(screen_title), names[i]);
+
+  # Haptic tick — no-op if the DRV2605 isn't present (component failed at boot).
+  - id: haptic_tick
+    then:
+      - drv2605.set_realtime_value: { id: haptic_driver, value: 90 }
+      - delay: 12ms
+      - drv2605.set_realtime_value: { id: haptic_driver, value: 0 }
+
+  # Contextual knob dispatch. dir = +1 (CW) / -1 (CCW).
+  - id: knob_turn
+    parameters:
+      dir: int
+    then:
+      - script.execute: screentime
+      - script.execute: haptic_tick
+      - if:   # HOME → brightness
+          condition: { lambda: 'return id(page_idx)==0;' }
+          then:
+            - lambda: |-
+                float b = id(cur_bri) + 0.05f*dir;
+                if (b < 0.05f) b = 0.05f; if (b > 1.0f) b = 1.0f;
+                id(cur_bri) = b;
+            - light.turn_on: { id: back_light, brightness: !lambda 'return id(cur_bri);' }
+            - lvgl.arc.update:   { id: hud_arc,   value: !lambda 'return id(cur_bri)*100.0f;' }
+            - lvgl.label.update: { id: hud_label, text: !lambda 'return std::to_string((int)(id(cur_bri)*100))+"%";' }
+            - lambda: |-
+                lv_obj_set_style_arc_color(id(hud_arc), lv_color_hex(0xFFB300), (int)LV_PART_INDICATOR);
+                lv_label_set_text(id(hud_icon), "\U000F00DF");
+            - script.execute: show_hud
+      - if:   # MEDIA → volume on the active player
+          condition: { lambda: 'return id(page_idx)==1;' }
+          then:
+            - lambda: |-
+                float v = id(cur_vol) + 0.05f*dir;
+                if (v < 0) v = 0; if (v > 1) v = 1;
+                id(cur_vol) = v;
+            - homeassistant.action:
+                action: media_player.volume_set
+                data:
+                  entity_id: !lambda 'return id(active_mp);'
+                  volume_level: !lambda 'return id(cur_vol);'
+            - lvgl.arc.update:   { id: hud_arc,   value: !lambda 'return id(cur_vol)*100.0f;' }
+            - lvgl.label.update: { id: hud_label, text: !lambda 'return std::to_string((int)(id(cur_vol)*100))+"%";' }
+            - lambda: |-
+                lv_obj_set_style_arc_color(id(hud_arc), lv_color_hex(0x00E5FF), (int)LV_PART_INDICATOR);
+                lv_label_set_text(id(hud_icon), "\U000F057E");
+            - script.execute: show_hud
+      - if:   # SENSORS → cycle
+          condition: { lambda: 'return id(page_idx)==2;' }
+          then:
+            - lambda: 'id(sensor_idx) = (id(sensor_idx) + (dir>0?1:3)) % 4;'
+            - script.execute: render_sensor
+      - if:   # CONTROLS → move focus
+          condition: { lambda: 'return id(page_idx)==4;' }
+          then:
+            - lambda: 'id(ctrl_idx) = (id(ctrl_idx) + (dir>0?1:3)) % 4;'
+            - script.execute: render_ctrl_focus
+
+  # Transient knob HUD (auto-hides).
+  - id: show_hud
+    mode: restart
+    then:
+      - lvgl.widget.show: hud_box
+      - delay: 1200ms
+      - lvgl.widget.hide: hud_box
+
+  - id: render_sensor
+    then:
+      - lambda: |-
+          int i = id(sensor_idx);
+          static const char* names[4]  = { "Temperature","Humidity","Illuminance","Presence" };
+          static const char* icons[4]  = { "\U000F050F","\U000F058E","\U000F00DF","\U000F0D91" };
+          static const uint32_t col[4] = { 0x00E5FF, 0x2EE6D6, 0xFFB300, 0xB14BFF };
+          std::string vals[4] = { id(sen_temp), id(sen_hum), id(sen_lux), id(sen_pres) };
+          lv_label_set_text(id(sensor_name),  names[i]);
+          lv_label_set_text(id(sensor_icon),  icons[i]);
+          lv_label_set_text(id(sensor_value), vals[i].c_str());
+          lv_obj_set_style_text_color(id(sensor_icon), lv_color_hex(col[i]), 0);
+          lv_obj_set_style_text_color(id(sensor_name), lv_color_hex(col[i]), 0);
+
+  - id: render_ctrl_focus
+    then:
+      - lambda: |-
+          lv_obj_t* t[4] = { id(ctl0), id(ctl1), id(ctl2), id(ctl3) };
+          for (int k = 0; k < 4; k++) {
+            bool f = (k == id(ctrl_idx));
+            lv_obj_set_style_border_color(t[k], lv_color_hex(f ? 0x00E5FF : 0x1E3A55), 0);
+            lv_obj_set_style_border_width(t[k], f ? 3 : 1, 0);
+          }
+
+  # Media Auto: a player changed state — pick the active one, drive play icon.
+  - id: media_state
+    parameters:
+      who: string
+      st: string
+    then:
+      - lambda: |-
+          bool active_now = (st == "playing" || st == "paused");
+          if (active_now) id(active_mp) = who;
+          if (id(active_mp) == who) {
+            id(mp_playing) = (st == "playing");
+            lv_label_set_text(id(play_icon), (st == "playing") ? "\U000F03E4" : "\U000F040A");
+          }
+
+  # Media Auto: point album art at the active player's proxy image, then fetch.
+  - id: set_album
+    parameters:
+      url: string
+    then:
+      - online_image.set_url:
+          id: album_img
+          url: !lambda 'return std::string("${ha_base}") + url;'
+      - component.update: album_img
+
+  # Screensaver: bright while active, dim to 2% after timeout. Touch/knob reset it.
+  - id: screentime
+    mode: restart
+    then:
+      - light.turn_on: { id: back_light, brightness: !lambda 'return id(cur_bri);' }
+      - delay: 45s
+      - light.turn_on: { id: back_light, brightness: 2% }
+
+# ---------------------------------------------------------------------------
+# Fonts (Roboto for text; Material Design Icons for glyphs — declared glyphs
+# only get compiled in, so each set is enumerated).
+# ---------------------------------------------------------------------------
+font:
+  - file: "gfonts://Roboto@700"
+    id: font_xl
+    size: 96
+    glyphs: "0123456789:°"
+  - { file: "gfonts://Roboto@700", id: font_big,   size: 46 }
+  - { file: "gfonts://Roboto",     id: font_med,   size: 24 }
+  - { file: "gfonts://Roboto",     id: font_small, size: 18 }
+  - file: "fonts/materialdesignicons-webfont.ttf"
+    id: font_icon_lg
+    size: 44
+    glyphs:
+      ["\U000F040A","\U000F03E4","\U000F04AD","\U000F04AE",
+       "\U000F0425","\U000F0210","\U000F0335","\U000F1356"]
+  - file: "fonts/materialdesignicons-webfont.ttf"
+    id: font_icon_md
+    size: 30
+    glyphs:
+      ["\U000F050F","\U000F058E","\U000F00DF","\U000F0D91","\U000F0004","\U000F057E",
+       "\U000F0599","\U000F0595","\U000F0594","\U000F0590","\U000F0597",
+       "\U000F0596","\U000F0593","\U000F059D","\U000F0591","\U000F0598","\U000F0F30"]
+  - file: "fonts/materialdesignicons-webfont.ttf"
+    id: font_icon_xl
+    size: 76
+    glyphs:
+      ["\U000F050F","\U000F058E","\U000F00DF","\U000F0D91",
+       "\U000F0599","\U000F0595","\U000F0594","\U000F0590","\U000F0597",
+       "\U000F0596","\U000F0593","\U000F059D","\U000F0591","\U000F0598","\U000F0F30"]
+
+# ---------------------------------------------------------------------------
+# LVGL UI — 5 real pages over a neon gradient, persistent top_layer overlay.
+# ---------------------------------------------------------------------------
+lvgl:
+  id: my_lvgl
+  displays: [main_display]
+  touchscreens: [my_touchscreen]
+  color_depth: 16
+  bg_color: 0x05070F
+  # Neon-Glass base theme for buttons/arcs.
+  theme:
+    button:
+      bg_color: 0x111A2E
+      bg_opa: 85%
+      border_width: 1
+      border_color: 0x1E3A55
+      radius: 28
+      text_color: 0xE8F0FF
+    arc:
+      arc_color: 0x14203A
+      arc_width: 10
+
+  # ---- persistent overlay: title, page dots, presence glyph, knob HUD ----
+  top_layer:
+    widgets:
+      - label:
+          id: screen_title
+          align: TOP_MID
+          y: 20
+          text_font: font_small
+          text_color: 0x8FA3BF
+          text: "Office"
+      - label:
+          id: ov_presence
+          align: TOP_RIGHT
+          x: -22
+          y: 20
+          text_font: font_icon_md
+          text_color: 0x3A4657
+          text: "\U000F0004"
+      - obj: { id: dot0, align: BOTTOM_MID, x: -32, y: -16, width: 10, height: 10, radius: 5, bg_color: 0x00E5FF, bg_opa: 100%, border_width: 0, pad_all: 0, clickable: false }
+      - obj: { id: dot1, align: BOTTOM_MID, x: -16, y: -16, width: 10, height: 10, radius: 5, bg_color: 0xFFFFFF, bg_opa: 23%, border_width: 0, pad_all: 0, clickable: false }
+      - obj: { id: dot2, align: BOTTOM_MID, x: 0,   y: -16, width: 10, height: 10, radius: 5, bg_color: 0xFFFFFF, bg_opa: 23%, border_width: 0, pad_all: 0, clickable: false }
+      - obj: { id: dot3, align: BOTTOM_MID, x: 16,  y: -16, width: 10, height: 10, radius: 5, bg_color: 0xFFFFFF, bg_opa: 23%, border_width: 0, pad_all: 0, clickable: false }
+      - obj: { id: dot4, align: BOTTOM_MID, x: 32,  y: -16, width: 10, height: 10, radius: 5, bg_color: 0xFFFFFF, bg_opa: 23%, border_width: 0, pad_all: 0, clickable: false }
+      # transient knob HUD (hidden until a knob turn)
+      - obj:
+          id: hud_box
+          align: CENTER
+          width: 176
+          height: 176
+          radius: 88
+          bg_color: 0x0A1224
+          bg_opa: 88%
+          border_width: 1
+          border_color: 0x1E3A55
+          pad_all: 0
+          hidden: true
+          clickable: false
+          widgets:
+            - arc:
+                id: hud_arc
+                align: CENTER
+                width: 168
+                height: 168
+                arc_width: 12
+                start_angle: 135
+                end_angle: 45
+                min_value: 0
+                max_value: 100
+                value: 0
+                adjustable: false
+                arc_color: 0x14203A
+                indicator: { arc_color: 0x00E5FF }
+            - label: { id: hud_icon,  align: CENTER, y: -26, text_font: font_icon_md, text_color: 0xE8F0FF, text: "\U000F057E" }
+            - label: { id: hud_label, align: CENTER, y: 14,  text_font: font_big, text_color: 0xFFFFFF, text: "0%" }
+
+  pages:
+    # ============ Page 0: Home / Neon clock ============
+    - id: pg_home
+      bg_color: 0x05070F
+      bg_grad_color: 0x0A1A33
+      bg_grad_dir: VER
+      on_swipe_left:  { then: [ lvgl.page.next:     { animation: OVER_LEFT,  time: 250ms } ] }
+      on_swipe_right: { then: [ lvgl.page.previous: { animation: OVER_RIGHT, time: 250ms } ] }
+      on_load: { then: [ lambda: 'id(page_idx)=0;', script.execute: update_overlay ] }
+      widgets:
+        - obj:   # faint neon accent ring
+            align: CENTER
+            width: 348
+            height: 348
+            radius: 174
+            bg_opa: 0
+            border_width: 3
+            border_color: 0x0E3A4A
+            clickable: false
+        # outdoor weather (top quadrant)
+        - label: { id: home_out_icon, align: TOP_MID, y: 54, text_font: font_icon_md, text_color: 0x8FA3BF, text: "\U000F0599" }
+        - label: { id: home_out_temp, align: TOP_MID, y: 86, text_font: font_small, text_color: 0x8FA3BF, text: "--°" }
+        # two-tone clock (HH cyan : MM violet) via a centered flex row
+        - obj:
+            align: CENTER
+            y: -12
+            width: 300
+            height: 110
+            bg_opa: 0
+            border_width: 0
+            pad_all: 0
+            clickable: false
+            layout: { type: flex, flex_flow: ROW, flex_align_main: CENTER, flex_align_cross: CENTER }
+            widgets:
+              - label: { id: home_hh, text_font: font_xl, text_color: 0x00E5FF, text: "--:" }
+              - label: { id: home_mm, text_font: font_xl, text_color: 0xB14BFF, text: "--" }
+        - label: { id: home_date, align: CENTER, y: 58, text_font: font_med, text_color: 0xCFCFCF, text: "" }
+        # room temp chip (bottom-left) + humidity chip (bottom-right)
+        - obj:
+            align: BOTTOM_LEFT
+            x: 44
+            y: -54
+            width: 108
+            height: 44
+            radius: 22
+            bg_color: 0x111A2E
+            bg_opa: 65%
+            border_width: 1
+            border_color: 0x1E3A55
+            pad_all: 0
+            clickable: false
+            widgets:
+              - label: { align: LEFT_MID, x: 12, text_font: font_icon_md, text_color: 0x00E5FF, text: "\U000F050F" }
+              - label: { id: home_temp, align: RIGHT_MID, x: -12, text_font: font_med, text_color: 0xFFFFFF, text: "--" }
+        - obj:
+            align: BOTTOM_RIGHT
+            x: -44
+            y: -54
+            width: 108
+            height: 44
+            radius: 22
+            bg_color: 0x111A2E
+            bg_opa: 65%
+            border_width: 1
+            border_color: 0x1E3A55
+            pad_all: 0
+            clickable: false
+            widgets:
+              - label: { align: LEFT_MID, x: 12, text_font: font_icon_md, text_color: 0x2EE6D6, text: "\U000F058E" }
+              - label: { id: home_hum, align: RIGHT_MID, x: -12, text_font: font_med, text_color: 0xFFFFFF, text: "--" }
+        # presence dot + word
+        - obj: { id: home_dot, align: BOTTOM_MID, x: -30, y: -40, width: 14, height: 14, radius: 7, bg_color: 0x3A4657, bg_opa: 100%, border_width: 0, pad_all: 0, clickable: false }
+        - label: { id: home_presence, align: BOTTOM_MID, x: 12, y: -44, text_font: font_small, text_color: 0xAAAAAA, text: "away" }
+
+    # ============ Page 1: Media (Auto) ============
+    - id: pg_media
+      bg_color: 0x05070F
+      bg_grad_color: 0x0A1A33
+      bg_grad_dir: VER
+      on_swipe_left:  { then: [ lvgl.page.next:     { animation: OVER_LEFT,  time: 250ms } ] }
+      on_swipe_right: { then: [ lvgl.page.previous: { animation: OVER_RIGHT, time: 250ms } ] }
+      on_load: { then: [ lambda: 'id(page_idx)=1;', script.execute: update_overlay ] }
+      widgets:
+        - arc:   # playback progress on the rim
+            id: prog_arc
+            align: CENTER
+            y: -8
+            width: 232
+            height: 232
+            arc_width: 6
+            start_angle: 135
+            end_angle: 45
+            min_value: 0
+            max_value: 100
+            value: 0
+            adjustable: false
+            arc_color: 0x14203A
+            indicator: { arc_color: 0x00E5FF }
+        - label: { id: art_placeholder, align: CENTER, y: -8, text_font: font_icon_xl, text_color: 0x24304A, text: "\U000F0599" }
+        - image: { id: album_img_w, align: CENTER, y: -8, src: album_img }
+        - label: { id: m_title,  align: CENTER, y: -108, text_font: font_med,   text_color: 0xFFFFFF, text: "—" }
+        - label: { id: m_artist, align: CENTER, y: 88,  text_font: font_small, text_color: 0x8FA3BF, text: "" }
+        # power pill (audio receiver)
+        - button:
+            id: power_btn
+            align: TOP_MID
+            y: 46
+            width: 150
+            height: 40
+            bg_color: 0x14612E
+            radius: 20
+            on_click:
+              - if:
+                  condition: { lambda: 'return id(rcv_on);' }
+                  then: [ homeassistant.action: { action: "${audio_off_script}" } ]
+                  else: [ homeassistant.action: { action: "${audio_on_script}" } ]
+            widgets:
+              - label: { id: power_label, align: CENTER, text_font: font_small, text: "Audio" }
+        # transport row
+        - button:
+            align: BOTTOM_MID
+            x: -78
+            y: -34
+            width: 60
+            height: 60
+            radius: 30
+            on_click: [ homeassistant.action: { action: media_player.media_previous_track, data: { entity_id: !lambda 'return id(active_mp);' } } ]
+            widgets: [ label: { align: CENTER, text_font: font_icon_lg, text: "\U000F04AE" } ]
+        - button:
+            align: BOTTOM_MID
+            y: -30
+            width: 72
+            height: 72
+            radius: 36
+            bg_color: 0x143A5A
+            on_click: [ homeassistant.action: { action: media_player.media_play_pause, data: { entity_id: !lambda 'return id(active_mp);' } } ]
+            widgets: [ label: { id: play_icon, align: CENTER, text_font: font_icon_lg, text_color: 0x00E5FF, text: "\U000F040A" } ]
+        - button:
+            align: BOTTOM_MID
+            x: 78
+            y: -34
+            width: 60
+            height: 60
+            radius: 30
+            on_click: [ homeassistant.action: { action: media_player.media_next_track, data: { entity_id: !lambda 'return id(active_mp);' } } ]
+            widgets: [ label: { align: CENTER, text_font: font_icon_lg, text: "\U000F04AD" } ]
+
+    # ============ Page 2: Sensors (tap or knob to cycle) ============
+    - id: pg_sensors
+      bg_color: 0x05070F
+      bg_grad_color: 0x0A1A33
+      bg_grad_dir: VER
+      on_swipe_left:  { then: [ lvgl.page.next:     { animation: OVER_LEFT,  time: 250ms } ] }
+      on_swipe_right: { then: [ lvgl.page.previous: { animation: OVER_RIGHT, time: 250ms } ] }
+      on_load: { then: [ lambda: 'id(page_idx)=2;', script.execute: update_overlay ] }
+      on_click:
+        - lambda: 'id(sensor_idx) = (id(sensor_idx) + 1) % 4;'
+        - script.execute: render_sensor
+      widgets:
+        - label: { id: sensor_icon,  align: CENTER, y: -78, text_font: font_icon_xl, text_color: 0x00E5FF, text: "\U000F050F" }
+        - label: { id: sensor_value, align: CENTER, y: 16,  text_font: font_big,     text_color: 0xFFFFFF, text: "--" }
+        - label: { id: sensor_name,  align: CENTER, y: 66,  text_font: font_med,     text_color: 0x00E5FF, text: "Temperature" }
+        - label: { align: BOTTOM_MID, y: -44, text_font: font_small, text_color: 0x55627A, text: "tap / turn to cycle" }
+
+    # ============ Page 3: Weather ============
+    - id: pg_weather
+      bg_color: 0x05070F
+      bg_grad_color: 0x0A1A33
+      bg_grad_dir: VER
+      on_swipe_left:  { then: [ lvgl.page.next:     { animation: OVER_LEFT,  time: 250ms } ] }
+      on_swipe_right: { then: [ lvgl.page.previous: { animation: OVER_RIGHT, time: 250ms } ] }
+      on_load: { then: [ lambda: 'id(page_idx)=3;', script.execute: update_overlay ] }
+      widgets:
+        - label: { id: wx_icon, align: CENTER, y: -82, text_font: font_icon_xl, text_color: 0x00E5FF, text: "\U000F0599" }
+        - label: { id: wx_temp, align: CENTER, y: 8,   text_font: font_xl, text_color: 0xFFFFFF, text: "--°" }
+        - label: { id: wx_cond, align: CENTER, y: 74,  text_font: font_med, text_color: 0x8FA3BF, text: "..." }
+        - obj:
+            align: BOTTOM_MID
+            y: -44
+            width: 240
+            height: 44
+            radius: 22
+            bg_color: 0x111A2E
+            bg_opa: 65%
+            border_width: 1
+            border_color: 0x1E3A55
+            pad_all: 0
+            clickable: false
+            layout: { type: flex, flex_flow: ROW, flex_align_main: SPACE_EVENLY, flex_align_cross: CENTER }
+            widgets:
+              - label: { text_font: font_icon_md, text_color: 0x2EE6D6, text: "\U000F058E" }
+              - label: { id: wx_hum, text_font: font_small, text_color: 0xCFCFCF, text: "--%" }
+              - label: { id: wx_wind, text_font: font_small, text_color: 0xCFCFCF, text: "-- kmh" }
+
+    # ============ Page 4: Controls (2×2 round tiles) ============
+    - id: pg_controls
+      bg_color: 0x05070F
+      bg_grad_color: 0x0A1A33
+      bg_grad_dir: VER
+      on_swipe_left:  { then: [ lvgl.page.next:     { animation: OVER_LEFT,  time: 250ms } ] }
+      on_swipe_right: { then: [ lvgl.page.previous: { animation: OVER_RIGHT, time: 250ms } ] }
+      on_load: { then: [ lambda: 'id(page_idx)=4;', script.execute: update_overlay ] }
+      widgets:
+        - button:
+            id: ctl0
+            align: CENTER
+            x: -62
+            y: -56
+            width: 96
+            height: 96
+            radius: 48
+            on_click: [ homeassistant.action: { action: fan.toggle, data: { entity_id: "${fan_entity}" } } ]
+            widgets: [ label: { align: CENTER, text_font: font_icon_lg, text: "\U000F0210" } ]
+        - label: { align: CENTER, x: -62, y: 4, text_font: font_small, text_color: 0x8FA3BF, text: "Ceiling" }
+        - button:
+            id: ctl1
+            align: CENTER
+            x: 62
+            y: -56
+            width: 96
+            height: 96
+            radius: 48
+            on_click: [ homeassistant.action: { action: homeassistant.toggle, data: { entity_id: "${tile1_entity}" } } ]
+            widgets: [ label: { align: CENTER, text_font: font_icon_lg, text: "\U000F0335" } ]
+        - label: { align: CENTER, x: 62, y: 4, text_font: font_small, text_color: 0x8FA3BF, text: "Night Lamp" }
+        - button:
+            id: ctl2
+            align: CENTER
+            x: -62
+            y: 60
+            width: 96
+            height: 96
+            radius: 48
+            on_click: [ homeassistant.action: { action: homeassistant.toggle, data: { entity_id: "${tile2_entity}" } } ]
+            widgets: [ label: { align: CENTER, text_font: font_icon_lg, text: "\U000F0210" } ]
+        - label: { align: CENTER, x: -62, y: 120, text_font: font_small, text_color: 0x8FA3BF, text: "Floor Fan" }
+        - button:
+            id: ctl3
+            align: CENTER
+            x: 62
+            y: 60
+            width: 96
+            height: 96
+            radius: 48
+            on_click: [ homeassistant.action: { action: homeassistant.toggle, data: { entity_id: "${tile3_entity}" } } ]
+            widgets: [ label: { align: CENTER, text_font: font_icon_lg, text: "\U000F1356" } ]
+        - label: { align: CENTER, x: 62, y: 120, text_font: font_small, text_color: 0x8FA3BF, text: "TV Light" }

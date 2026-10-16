@@ -1,0 +1,57 @@
+# Settings shared by every profile in this repo. deploy.ps1 merges this file,
+# then mcp-servers.yaml, then the profile's own config.yaml (last wins) into
+# /opt/data/profiles/<name>/config.yaml.
+#
+# Anything secret belongs in /opt/data/.env, never here.
+
+model:
+  # The GOOGLE_API_KEY already present in the compose env backs this.
+  # Verified available on that key: gemini-3.1-pro-preview, gemini-3.8-flash.
+  default: gemini-3.1-pro-preview
+  provider: gemini
+  # Must be empty: the stock config pointed base_url at OpenRouter, which is
+  # wrong for the native gemini provider and would send every request nowhere.
+  base_url: ""
+
+auxiliary:
+  # Cheap flash for everything that is not the main reasoning loop.
+  title_generation: { provider: gemini, model: gemini-3.8-flash }
+  compression:      { provider: gemini, model: gemini-3.8-flash }
+  mcp:              { provider: gemini, model: gemini-3.8-flash }
+  vision:           { provider: gemini, model: gemini-3.8-flash }
+  approval:         { provider: gemini, model: gemini-3.8-flash }
+
+skills:
+  # Read straight off the read-only repo mount — never copied into the volume,
+  # so editing a skill in git and restarting is the whole deploy loop.
+  external_dirs: ["/opt/repo/hermes/skills"]
+
+agent:
+  # These agents run long multi-MCP tool loops. Gemini is more prone than Claude
+  # to *printing* a tool call as text instead of emitting one; enforcement plus
+  # the loop guardrails below are the levers if that shows up in evals.
+  tool_use_enforcement: auto
+  max_turns: 60
+
+terminal:
+  backend: local
+  # The repo is mounted read-only; nothing here may write to it.
+  #
+  # cwd is hermes/, not the repo root, so Hermes' git-root -> cwd context chain
+  # loads BOTH AGENTS.md files: the repo-wide cross-tool one at the root, then
+  # hermes/AGENTS.md, which is more specific and therefore takes precedence.
+  cwd: /opt/repo/hermes
+
+approvals:
+  mode: manual
+  # An unattended cron run must never approve its own destructive call.
+  cron_mode: deny
+
+cron:
+  # Pin cron spend independently of whatever the chat model happens to be, so a
+  # model switch can never silently re-route the scheduled fleet.
+  model: gemini-3.1-pro-preview
+  model_provider: gemini
+
+context:
+  engine: compressor

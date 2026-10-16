@@ -1,0 +1,33 @@
+# House — the family-facing assistant. Deployed onto the `default` profile.
+#
+# It stays on `default` deliberately: that profile already owns the Telegram bot
+# token, and keeping the only gateway there avoids gateway.multiplex_profiles
+# and its port-binding rules entirely.
+x_mcp_servers: [ha-mcp, homeassistant]
+
+model:
+  default: gemini-3.8-flash
+  provider: gemini
+
+mcp_servers:
+  ha-mcp:
+    tools:
+      # It may operate devices — that is the whole job — but never edit the
+      # configuration that defines them.
+      exclude:
+        - "ha_config_set_*"
+        - "ha_config_remove_*"
+        - "ha_config_delete_*"
+        - "ha_set_*"
+        - "ha_remove_*"
+        - "ha_manage_*"
+        - "ha_restart"
+        - "ha_reload_core"
+        - "ha_import_blueprint"
+        - "ha_report_issue"
+
+display:
+  language: he
+
+quick_commands:
+  status: "Give me a one-screen status of the house: anything unavailable, anything left on, doors and windows open."

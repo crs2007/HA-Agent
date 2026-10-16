@@ -15,6 +15,9 @@ const path = require('path');
 const DB_CONFIG = {
   server:   process.env.MSSQL_SERVER   || 'localhost\\SQLSERVER2022',
   database: process.env.MSSQL_DATABASE || 'TaskManager',
+  // Named-instance syntax resolves the port via SQL Browser; containers reach the
+  // host over TCP instead and must name the port explicitly (SQLSERVER2022 = 1434).
+  ...(process.env.MSSQL_PORT && { port: Number(process.env.MSSQL_PORT) }),
   options: {
     trustedConnection:      !process.env.MSSQL_USER,
     encrypt:                false,
@@ -118,7 +121,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        id: { type: 'string', description: 'Task ID (format: T001–T999)', pattern: '^T[0-9]{3}$' },
+        id: { type: 'string', description: 'Task ID (format: T001-T99999)', pattern: '^T[0-9]{3,5}$' },
       },
       required: ['id'],
     },
@@ -149,7 +152,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        id:          { type: 'string', description: 'Task ID to update', pattern: '^T[0-9]{3}$' },
+        id:          { type: 'string', description: 'Task ID to update', pattern: '^T[0-9]{3,5}$' },
         title:       { type: 'string', description: 'New title' },
         description: { type: 'string', description: 'New description' },
         severity:    { type: 'string', enum: SEVERITIES, description: 'New severity' },
@@ -170,7 +173,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        id: { type: 'string', description: 'Task ID to delete', pattern: '^T[0-9]{3}$' },
+        id: { type: 'string', description: 'Task ID to delete', pattern: '^T[0-9]{3,5}$' },
       },
       required: ['id'],
     },
@@ -181,7 +184,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        id:              { type: 'string', description: 'Task ID to archive', pattern: '^T[0-9]{3}$' },
+        id:              { type: 'string', description: 'Task ID to archive', pattern: '^T[0-9]{3,5}$' },
         archived_reason: { type: 'string', enum: ARCHIVE_REASONS, description: 'Reason for archiving (default: manual)' },
       },
       required: ['id'],
@@ -218,12 +221,88 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        task_id: { type: 'string', description: 'Task ID to fetch audit trail for', pattern: '^T[0-9]{3}$' },
+        task_id: { type: 'string', description: 'Task ID to fetch audit trail for', pattern: '^T[0-9]{3,5}$' },
       },
       required: ['task_id'],
     },
   },
 ];
+
+// ── Tool annotations ─────────────────────────────────────────────────────────
+// These are load-bearing, not decorative. The orchestrator used to guess
+// read-vs-write from a regex on the tool name (providers.js READ_VERB), which
+// is why `execute_query` was pinned read-only there while its handler happily
+// ran any SQL. Declaring the truth here lets the gate stop guessing — so a
+// `readOnlyHint: true` below is a promise the handler must actually keep.
+// Kept as one table rather than 15 inline blocks so the whole policy is
+// reviewable at a glance.
+const READ        = { readOnlyHint: true,  idempotentHint: true,  openWorldHint: false };
+const WRITE       = { readOnlyHint: false, destructiveHint: false, idempotentHint: true,  openWorldHint: false };
+const DESTRUCTIVE = { readOnlyHint: false, destructiveHint: true,  idempotentHint: true,  openWorldHint: false };
+
+const ANNOTATIONS = {
+  // Reads
+  execute_query: READ,          // enforced by assertSelectOnly() below
+  list_tables: READ,
+  list_stored_procedures: READ,
+  task_list: READ,
+  task_get: READ,
+  task_stats: READ,
+  task_archive_list: READ,
+  task_audit: READ,
+  // Writes (same args → same end state)
+  task_update: WRITE,
+  // Writes that are NOT idempotent — each call mints a new row/id
+  task_create: { ...WRITE, idempotentHint: false },
+  // Destructive: removes or overwrites data
+  task_delete: DESTRUCTIVE,
+  task_archive: DESTRUCTIVE,
+  task_bulk_import: DESTRUCTIVE,   // replaces the whole active set
+  execute_statement: { ...DESTRUCTIVE, idempotentHint: false },
+  run_sql_file:      { ...DESTRUCTIVE, idempotentHint: false },
+};
+
+for (const t of TOOLS) {
+  const a = ANNOTATIONS[t.name];
+  // Default-deny: an unannotated tool would be classified by the client's
+  // fallback heuristic, which is exactly the guessing this table removes.
+  if (!a) throw new Error(`mssql-mcp-server: tool "${t.name}" has no annotation entry`);
+  t.annotations = a;
+}
+
+// ── Read-only enforcement for execute_query ──────────────────────────────────
+// `mssql` sends the string straight to SQL Server, which runs multi-statement
+// batches — so `db.query(args.query)` would execute `DELETE FROM dbo.Tasks` for
+// a caller that only asked for a read tool. Validate here, at the one place
+// that owns the promise, rather than trusting every caller's own gate.
+//
+// Default-deny by design: the query must *start* as a read AND contain no write
+// keyword anywhere (so `SELECT 1; DROP TABLE x` is rejected too). A SELECT that
+// legitimately mentions a write word — e.g. a bracketed column named [update] —
+// is a false positive; that is the intended trade, and `execute_statement` is
+// the escape hatch.
+const WRITE_KEYWORD =
+  /\b(insert|update|delete|merge|truncate|drop|alter|create|grant|revoke|deny|exec|execute|backup|restore|shutdown|reconfigure|waitfor)\b/i;
+
+function assertSelectOnly(query) {
+  const bare = String(query ?? '')
+    .replace(/'(?:''|[^'])*'/g, "''")   // blank out string literals first, so
+    .replace(/--[^\n\r]*/g, ' ')        // 'delete' as *data* isn't a false hit
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')  // and comments can't smuggle keywords
+    .trim();
+  if (!bare) throw new Error('execute_query: empty query.');
+  if (!/^(select|with)\b/i.test(bare)) {
+    throw new Error(
+      'execute_query is read-only: the query must start with SELECT or WITH. Use execute_statement for writes.',
+    );
+  }
+  const hit = bare.match(WRITE_KEYWORD);
+  if (hit) {
+    throw new Error(
+      `execute_query is read-only: "${hit[0]}" is not allowed here. Use execute_statement for writes.`,
+    );
+  }
+}
 
 // ── GO-batch splitter (same as run-sql.js) ───────────────────────────────────
 function splitOnGo(text) {
@@ -240,6 +319,11 @@ function splitOnGo(text) {
 
 // ── Tool dispatch ────────────────────────────────────────────────────────────
 async function callTool(name, args) {
+  // Validate before connecting: a rejected query should cost nothing, and the
+  // read-only refusal must be reported as such rather than masked by whatever
+  // the DB connection happens to be doing.
+  if (name === 'execute_query') assertSelectOnly(args.query);
+
   const db = await getPool();
 
   // ── Generic SQL tools ──────────────────────────────────────────────────────

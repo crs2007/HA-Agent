@@ -9,7 +9,7 @@
 | Admin | `sharon`, password = `GITEA_PASSWORD` in repo-root `.env` |
 | Versions | Gitea **1.27.3**, act_runner **0.6.1** (pinned in `.env`) |
 | Data | `/opt/gitea/data` (SQLite + repos + LFS) |
-| Backups | weekly `gitea dump` Sunday 03:30 → `/opt/gitea/data/backups` (last 4) + Google Drive `Backups/gitea` via rclone (~8 weeks) |
+| Backups | daily `gitea dump` at 03:30 → `/opt/gitea/data/backups` (last 7) + Google Drive `Backups/gitea` via rclone (30 days) |
 
 Knowledge base: [`_bmad/bmm/knowledge/gitea-infrastructure.md`](../../_bmad/bmm/knowledge/gitea-infrastructure.md)
 
@@ -46,7 +46,7 @@ Re-running is safe. The admin user and runner token are only created once.
 
 ## Google Drive backup (off-box copy)
 
-The weekly `gitea-dump.sh` also uploads the new dump to Google Drive `Backups/gitea/` with **rclone**. It keeps about 8 weeks there and deletes older copies. Until the `gdrive` remote exists, the script makes the local dump only.
+The daily `gitea-dump.sh` also uploads the new dump to Google Drive `Backups/gitea/` with **rclone**. It keeps 30 days there and deletes older copies. Until the `gdrive` remote exists, the script makes the local dump only.
 
 This is a one-time setup. The container has no browser, so the Google sign-in happens on the Windows PC:
 

@@ -1,0 +1,83 @@
+---
+# Voicebox "next" — side-by-side test instance on the GTX 1080 Ti box.
+#
+# Runs the v0.5.1 Hebrew/ivrit-STT snapshot (E:\GitHub\voicebox) on :17601
+# WITHOUT disturbing the production container on :17600, which Home Assistant
+# calls via rest_command.voicebox_generate + script.voicebox_announce.
+#
+# Do not run this by hand — use next/deploy-next.ps1, which stages
+# Dockerfile.cuda into the source tree and fixes PATH for docker credentials.
+# Underlying command (note the -p, which is what namespaces the volumes):
+#   docker compose -p voicebox-next \
+#     -f E:/GitHub/voicebox/docker-compose.yml \
+#     -f next/docker-compose.next.yml up -d --build
+#
+# Relative paths below resolve against the FIRST -f file's directory
+# (E:\GitHub\voicebox), so ./output is that repo's own gitignored output dir —
+# deliberately NOT production's.
+
+services:
+  voicebox:
+    # The stock compose hard-codes `container_name: voicebox`, which would
+    # collide head-on with the running production container. Renaming is
+    # mandatory, not cosmetic.
+    container_name: voicebox-next
+
+    build:
+      context: .
+      # Staged into the source tree by deploy-next.ps1 (must live inside the
+      # build context for compose to resolve it).
+      dockerfile: Dockerfile.cuda
+      args:
+        PYTORCH_VARIANT: cuda
+        # cu126 is the newest wheel index still carrying torch 2.7.x, the last
+        # release supporting Pascal/sm_61. Do not bump without re-running the
+        # GPU spike — cu128 wheels are torch>=2.8 and drop the 1080 Ti, failing
+        # at kernel launch even though torch.cuda.is_available() returns True.
+        CUDA_VERSION: ${CUDA_VERSION:-126}
+
+    # !override replaces the base list rather than appending; without it compose
+    # would also try to publish the base's 127.0.0.1:17600, colliding with
+    # production. 17601 is bound on all interfaces so HA (Proxmox VM 102) can
+    # reach it if this build is ever promoted.
+    ports: !override
+      - "17601:17493"
+
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+      # Pascal has no bf16 and weak fp16 — keep matmuls in fp32.
+      - NVIDIA_TF32_OVERRIDE=0
+      - PYTORCH_CUDA_ALLOC_CONF=garbage_collection_threshold:0.8,max_split_size_mb:512
+
+    volumes: !override
+      - ./output:/app/data/generations
+      # Fresh, empty /app/data — profiles arrive over HTTP via the export/import
+      # migration, NOT by touching production's volume. Under `-p voicebox-next`
+      # this resolves to voicebox-next_voicebox-data.
+      - voicebox-data:/app/data
+      # Shared with production (upstream_huggingface-cache) so the ~3 GB
+      # chatterbox weights aren't downloaded a second time. Safe because both
+      # instances pull identical upstream model revisions and the HF cache is
+      # append-mostly with its own file locks. The new ivrit-* models will land
+      # here too and become available to production for free.
+      # To isolate instead: drop the `external:` block at the bottom.
+      - huggingface-cache:/home/voicebox/.cache/huggingface
+
+    deploy:
+      resources:
+        limits:
+          cpus: '6'
+          memory: 16G
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+volumes:
+  # Namespaced by the -p project name; distinct from upstream_voicebox-data.
+  voicebox-data:
+  huggingface-cache:
+    external: true
+    name: upstream_huggingface-cache

@@ -1,0 +1,14 @@
+# Tix — the task pipeline. Reads the board over MCP, writes it over REST.
+x_mcp_servers: [mssql]
+
+model:
+  default: gemini-3.8-flash
+  provider: gemini
+
+quick_commands:
+  lt: "List the current tasks as a table: id, title, severity, status, owner."
+  pr: "Pipeline report: queue depth by status, unassigned count, critical open, and pipeline health as done/total."
+  at: "Auto-triage the untriaged tasks — assign severity and route each to an owner. Show me the routing table before writing anything."
+  ft: "Find tasks matching a keyword across title, plan and solution."
+  cl: "List tasks eligible for archival and confirm with me before archiving any."
+  ss: "Check the task board is reachable: task_stats over MCP, and the REST endpoint at http://host.docker.internal:3001/api/tasks/stats."

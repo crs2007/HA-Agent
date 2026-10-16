@@ -1,0 +1,438 @@
+alias: Debug Smart Announcement (Universal Notifier)
+description: >-
+  v1.3.2 - Announces to rooms with detected presence. Alexa Echo devices via
+  notify.alexa_media announce. English announcements route to the Voicebox
+  JARVIS clone on local Music Assistant speakers (kitchen/bathroom) when
+  input_boolean.use_voicebox_jarvis is on AND the Voicebox host workstation is
+  powered on (sensor.officews_audio_default_device_state == ACTIVE); otherwise
+  Google/UN as before. Hebrew via Nakdan nikud + optional BlueTTS. Features:
+  presence-based room detection, room block toggles, priority mode,
+  skip_greeting.
+icon: mdi:bullhorn
+mode: queued
+max: 10
+fields:
+  message:
+    name: Message
+    description: The message to announce
+    required: true
+    example: ארוחת ערב מוכנה!
+    selector:
+      text:
+        multiline: true
+  priority:
+    name: Priority
+    description: Bypass DND and use high volume (for emergencies)
+    default: false
+    selector:
+      boolean: null
+  skip_greeting:
+    name: Skip Greeting
+    description: Skip the time-based greeting prefix (e.g. for non-conversational alerts)
+    default: false
+    selector:
+      boolean: null
+  include_telegram:
+    name: Include Telegram
+    description: Also send to Telegram bot
+    default: false
+    selector:
+      boolean: null
+  mobile_targets:
+    name: Mobile Notifications
+    description: Select which mobile devices to notify
+    required: false
+    selector:
+      select:
+        multiple: true
+        options:
+          - label: Sharon
+            value: mobile_sharon
+          - label: Maayan
+            value: mobile_maayan
+          - label: Ofri
+            value: mobile_ofri
+          - label: Lenny
+            value: mobile_lenny
+          - label: All Family
+            value: all
+  telegram_image:
+    name: Telegram Image URL
+    description: Optional image URL for Telegram (camera snapshot, etc.)
+    required: false
+    selector:
+      text: null
+  target_rooms:
+    name: Target Rooms
+    description: Override rooms (leave empty for presence-based auto-detection)
+    required: false
+    selector:
+      select:
+        multiple: true
+        options:
+          - office
+          - living_room
+          - kitchen
+          - ofri
+          - lenny_miley
+          - parents
+          - bathroom
+          - balcony
+          - all
+  include_app:
+    name: Include App Notification
+    description: Also send to the HA UI as a persistent notification
+    default: false
+    selector:
+      boolean: null
+  mobile_tts:
+    name: Mobile TTS
+    description: Speak via Companion App TTS (Sharon and Maayan only)
+    default: false
+    selector:
+      boolean: null
+  voice:
+    name: BlueTTS Voice
+    description: Voice for Hebrew BlueTTS synthesis (female1, male1, etc.)
+    required: false
+    default: female1
+    selector:
+      text: null
+variables:
+  is_hebrew: '{{ message | regex_search(''[֐-׿]'') is not none }}'
+  room_presence_sensors:
+    office:
+      - binary_sensor.zigbee_office_motion_sensor_occupancy
+      - binary_sensor.zigbee_presence_sensor_office_presence
+    living_room:
+      - binary_sensor.living_room_cam_person
+    kitchen:
+      - binary_sensor.main_cam_person
+      - binary_sensor.zigbee_kitchen_presence_sensor_presence
+    ofri:
+      - binary_sensor.zigbee_presence_sensor_ofri_presence
+    lenny_miley:
+      - binary_sensor.zigbee_lenny_motion_sensor_occupancy
+      - binary_sensor.zigbee_presence_sensor_lenny_presence
+    parents:
+      - binary_sensor.zigbee_presence_sensor_parents_presence
+    bathroom:
+      - binary_sensor.zigbee_main_bathroom_motion_sensor_occupancy
+    balcony:
+      - binary_sensor.zigbee_balcony_motion_sensor_presence
+  room_block_toggles:
+    office: input_boolean.toggle_holdoffice
+    ofri: input_boolean.ofriroom_stopautomation
+    lenny_miley: input_boolean.lennyroom_stopautomation
+    parents: input_boolean.parentsroom_stopautomation
+    balcony: input_boolean.toggle_holdoutdoor
+  room_alexa_entity_map:
+    office: media_player.sharon_s_echo_show_5_2nd_gen
+    living_room: media_player.living_room_echo
+    kitchen: media_player.sharon_s_echo_dot
+    ofri: media_player.ofri_echo_dot
+    lenny_miley: media_player.hallway_echo_dot
+    parents: media_player.hallway_echo_dot
+    balcony: media_player.balcony_echo_dot
+  room_channel_map:
+    office:
+      - tts_office_google
+    living_room: []
+    kitchen:
+      - tts_kitchen
+    ofri:
+      - tts_ofri_google
+    lenny_miley:
+      - tts_lenny_google
+    parents: []
+    bathroom:
+      - tts_bathroom
+    balcony:
+      - tts_balcony_google
+  room_bluetts_speaker_map:
+    kitchen:
+      - media_player.kitchen_speaker
+    bathroom:
+      - media_player.main_bathroom_speaker
+  all_mobile_channels:
+    - mobile_sharon
+    - mobile_maayan
+    - mobile_ofri
+    - mobile_lenny
+  mobile_tts_channels:
+    mobile_sharon: mobile_tts_sharon
+    mobile_maayan: mobile_tts_maayan
+  active_rooms: >
+    {% if target_rooms is defined and target_rooms | length > 0 %}
+      {% if 'all' in target_rooms %}
+        {{ room_presence_sensors.keys() | list }}
+      {% else %}
+        {{ target_rooms }}
+      {% endif %}
+    {% else %}
+      {% set ns = namespace(rooms=[]) %}
+      {% for room, sensors in room_presence_sensors.items() %}
+        {% for sensor in sensors %}
+          {% if states(sensor) in ['on', 'detected', 'home', 'occupied'] %}
+            {% if room not in ns.rooms %}
+              {% set ns.rooms = ns.rooms + [room] %}
+            {% endif %}
+          {% endif %}
+        {% endfor %}
+      {% endfor %}
+      {{ ns.rooms }}
+    {% endif %}
+  alexa_entity_ids: >
+    {% set ns = namespace(entities=[]) %}
+    {% for room in active_rooms %}
+      {% set blocked = (room in room_block_toggles) and (states(room_block_toggles[room]) == 'on') %}
+      {% if not blocked and room in room_alexa_entity_map %}
+        {% set eid = room_alexa_entity_map[room] %}
+        {% if eid not in ns.entities %}
+          {% set ns.entities = ns.entities + [eid] %}
+        {% endif %}
+      {% endif %}
+    {% endfor %}
+    {{ ns.entities | tojson }}
+  bluetts_speaker_entity_ids: >
+    {% set ns = namespace(entities=[]) %}
+    {% for room in active_rooms %}
+      {% set blocked = (room in room_block_toggles) and (states(room_block_toggles[room]) == 'on') %}
+      {% if not blocked and room in room_bluetts_speaker_map %}
+        {% for eid in room_bluetts_speaker_map[room] %}
+          {% if eid not in ns.entities %}
+            {% set ns.entities = ns.entities + [eid] %}
+          {% endif %}
+        {% endfor %}
+      {% endif %}
+    {% endfor %}
+    {{ ns.entities | tojson }}
+  voice_targets: >
+    {% set ns = namespace(channels=[]) %}
+    {% for room in active_rooms %}
+      {% set blocked = (room in room_block_toggles) and (states(room_block_toggles[room]) == 'on') %}
+      {% if not blocked and room in room_channel_map %}
+        {% for ch in room_channel_map[room] %}
+          {% if ch not in ns.channels %}
+            {% set ns.channels = ns.channels + [ch] %}
+          {% endif %}
+        {% endfor %}
+      {% endif %}
+    {% endfor %}
+    {{ ns.channels | tojson }}
+  mobile_channel_targets: >
+    {% if mobile_targets is defined and mobile_targets | length > 0 %}
+      {% if 'all' in mobile_targets %}
+        {{ all_mobile_channels | tojson }}
+      {% else %}
+        {{ mobile_targets | tojson }}
+      {% endif %}
+    {% else %}
+      {{ [] | tojson }}
+    {% endif %}
+  mobile_tts_target_list: >
+    {% if mobile_tts | default(false) %}
+      {% set ns = namespace(tts=[]) %}
+      {% for m in mobile_channel_targets %}
+        {% if m in mobile_tts_channels %}
+          {% set ns.tts = ns.tts + [mobile_tts_channels[m]] %}
+        {% endif %}
+      {% endfor %}
+      {{ ns.tts | tojson }}
+    {% else %}
+      {{ [] | tojson }}
+    {% endif %}
+  all_targets: >
+    {% set targets = voice_targets %}
+    {% if include_telegram | default(false) %}
+      {% set targets = targets + ['telegram_admin'] %}
+    {% endif %}
+    {% set targets = targets + mobile_channel_targets %}
+    {% set targets = targets + mobile_tts_target_list %}
+    {{ targets | tojson }}
+  all_targets_nonvoice: >
+    {% set targets = [] %}
+    {% if include_telegram | default(false) %}
+      {% set targets = targets + ['telegram_admin'] %}
+    {% endif %}
+    {% set targets = targets + mobile_channel_targets %}
+    {% set targets = targets + mobile_tts_target_list %}
+    {{ targets | tojson }}
+  all_target_data: >
+    {% set data = {} %}
+    {% if include_telegram | default(false) and telegram_image is defined and telegram_image %}
+      {% set data = dict(data, **{'telegram_admin': {'type': 'photo', 'url': telegram_image}}) %}
+    {% endif %}
+    {% if priority | default(false) %}
+      {% for mobile in mobile_channel_targets %}
+        {% set data = dict(data, **{mobile: {'channel': 'critical', 'importance': 'high', 'priority': 'high', 'ttl': 0}}) %}
+      {% endfor %}
+    {% endif %}
+    {{ data | tojson }}
+sequence:
+  - variables:
+      nikud_message: '{{ message }}'
+  - action: nakdan.get_nikud
+    data:
+      text: '{{ message }}'
+    response_variable: nakdan_result
+    continue_on_error: true
+  - variables:
+      nikud_message: >-
+        {% if nakdan_result is defined and nakdan_result is mapping and 'nikud' in nakdan_result and nakdan_result['nikud'] %}
+          {{ nakdan_result['nikud'] }}
+        {% else %}
+          {{ message }}
+        {% endif %}
+  - variables:
+      final_target_data: >
+        {% set data = all_target_data %}
+        {% if mobile_tts | default(false) %}
+          {% for tts_ch in mobile_tts_target_list %}
+            {% set data = dict(data, **{tts_ch: {'tts_text': nikud_message, 'media_stream': 'alarm_stream_max'}}) %}
+          {% endfor %}
+        {% endif %}
+        {{ data | tojson }}
+  - action: logbook.log
+    data:
+      name: Smart Announcement
+      message: >-
+        v1.3.2 | "{{ message[:60] }}" | Rooms: {{ active_rooms | join(', ') }} | Alexa: {{ alexa_entity_ids | join(', ') }} | UN: {{ all_targets | join(', ') }} | Priority: {{ priority | default(false) }}
+    continue_on_error: true
+  - condition: template
+    value_template: '{{ (all_targets | length > 0) or (alexa_entity_ids | length > 0) }}'
+  - parallel:
+      - alias: Via Alexa Media (direct, simultaneous)
+        if:
+          - condition: template
+            value_template: '{{ alexa_entity_ids | length > 0 }}'
+        then:
+          - action: notify.alexa_media
+            data:
+              message: '{{ message }}'
+              target: '{{ alexa_entity_ids }}'
+              data:
+                type: announce
+            continue_on_error: true
+      - alias: Via Universal Notifier and BlueTTS
+        if:
+          - condition: template
+            value_template: >-
+              {{ (voice_targets | length > 0) or (mobile_channel_targets | length > 0) or (include_telegram | default(false)) or (mobile_tts | default(false)) }}
+        then:
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: >-
+                      {{ not (message | regex_search('[֐-׿]')) and states('input_boolean.use_voicebox_jarvis') == 'on' and is_state('sensor.officews_audio_default_device_state', 'ACTIVE') and 'media_player' in (bluetts_speaker_entity_ids | string) }}
+                sequence:
+                  - alias: JARVIS via Voicebox on local speakers
+                    action: script.voicebox_announce
+                    data:
+                      message: '{{ message }}'
+                      speakers: '{{ bluetts_speaker_entity_ids }}'
+                      profile_id: b5564e8f-5baa-457a-b5b1-6639be751237
+                      language: en
+                    continue_on_error: true
+                  - alias: Mobile and Telegram via UN (voice handled by Voicebox and Alexa)
+                    if:
+                      - condition: template
+                        value_template: '{{ all_targets_nonvoice | length > 0 }}'
+                    then:
+                      - action: universal_notifier.send
+                        data:
+                          message: '{{ message }}'
+                          targets: '{{ all_targets_nonvoice }}'
+                          priority: '{{ priority | default(false) }}'
+                          skip_greeting: '{{ skip_greeting | default(priority | default(false)) }}'
+                          target_data: '{{ final_target_data }}'
+                        continue_on_error: true
+              - conditions:
+                  - condition: template
+                    value_template: >-
+                      {{ is_hebrew and states('input_boolean.use_bluetts') == 'on' }}
+                sequence:
+                  - alias: Synthesize Hebrew via BlueTTS
+                    action: rest_command.bluetts_say
+                    data:
+                      text: '{{ nikud_message }}'
+                      lang: he
+                      voice: '{{ voice | default(''female1'') }}'
+                    response_variable: bluetts_resp
+                    continue_on_error: true
+                  - variables:
+                      bluetts_url: >-
+                        {% if bluetts_resp is defined and bluetts_resp is mapping and bluetts_resp.status | default(0) == 200 %}
+                          {% if bluetts_resp.content is string %}
+                            {% set body = bluetts_resp.content | from_json %}
+                          {% else %}
+                            {% set body = bluetts_resp.content %}
+                          {% endif %}
+                          {{ body.url | default('') if body is mapping else '' }}
+                        {% else %}
+                          {{ '' }}
+                        {% endif %}
+                  - if:
+                      - condition: template
+                        value_template: '{{ bluetts_url != '''' }}'
+                    then:
+                      - alias: Play BlueTTS WAV on all speakers simultaneously
+                        if:
+                          - condition: template
+                            value_template: '{{ bluetts_speaker_entity_ids | length > 0 }}'
+                        then:
+                          - action: media_player.play_media
+                            target:
+                              entity_id: '{{ bluetts_speaker_entity_ids }}'
+                            data:
+                              media_content_id: "http://192.168.68.30:8088{{ bluetts_url }}"
+                              media_content_type: music
+                              metadata: {}
+                            continue_on_error: true
+                      - alias: Mobile and Telegram via UN (voice handled by BlueTTS and Alexa)
+                        if:
+                          - condition: template
+                            value_template: '{{ all_targets_nonvoice | length > 0 }}'
+                        then:
+                          - action: universal_notifier.send
+                            data:
+                              message: '{{ nikud_message }}'
+                              targets: '{{ all_targets_nonvoice }}'
+                              priority: '{{ priority | default(false) }}'
+                              skip_greeting: '{{ skip_greeting | default(priority | default(false)) }}'
+                              target_data: '{{ final_target_data }}'
+                            continue_on_error: true
+                    else:
+                      - action: system_log.write
+                        data:
+                          level: warning
+                          logger: smart_announce
+                          message: >-
+                            BlueTTS failed (status={{ bluetts_resp.status | default('?') }}), falling back to Universal Notifier.
+                      - action: universal_notifier.send
+                        data:
+                          message: '{{ nikud_message }}'
+                          targets: '{{ all_targets }}'
+                          priority: '{{ priority | default(false) }}'
+                          skip_greeting: '{{ skip_greeting | default(priority | default(false)) }}'
+                          target_data: '{{ final_target_data }}'
+                        continue_on_error: true
+            default:
+              - action: universal_notifier.send
+                data:
+                  message: '{{ nikud_message }}'
+                  targets: '{{ all_targets }}'
+                  priority: '{{ priority | default(false) }}'
+                  skip_greeting: '{{ skip_greeting | default(priority | default(false)) }}'
+                  target_data: '{{ final_target_data }}'
+                continue_on_error: true
+      - alias: App Notification
+        if:
+          - condition: template
+            value_template: '{{ include_app | default(false) }}'
+        then:
+          - action: persistent_notification.create
+            data:
+              message: '{{ message }}'
+              title: Home Assistant
+            continue_on_error: true

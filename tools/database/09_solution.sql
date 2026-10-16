@@ -80,7 +80,7 @@ BEGIN
     CREATE TABLE dbo.TaskKeywords (
         id          INT IDENTITY(1,1) NOT NULL
                         CONSTRAINT PK_TaskKeywords PRIMARY KEY CLUSTERED,
-        task_id     CHAR(4)          NOT NULL,
+        task_id     VARCHAR(8)       NOT NULL,
         keyword     NVARCHAR(100)    NOT NULL,
         kw_category NVARCHAR(40)     NULL,
         created_at  DATETIME2(3)     NOT NULL
@@ -112,7 +112,7 @@ GO
 -- Returns the full updated row (all columns including solution_*).
 -- =============================================================================
 CREATE OR ALTER PROCEDURE dbo.usp_Task_SaveSolution
-    @id                CHAR(4),
+    @id                VARCHAR(8),
     @solution          NVARCHAR(MAX),
     @solution_provider NVARCHAR(40),
     @solution_model    NVARCHAR(80),
@@ -213,7 +213,7 @@ GO
 -- Returns the new keyword rows for @task_id.
 -- =============================================================================
 CREATE OR ALTER PROCEDURE dbo.usp_TaskKeywords_Replace
-    @task_id       CHAR(4),
+    @task_id       VARCHAR(8),
     @keywords_json NVARCHAR(MAX)
 AS
 BEGIN
@@ -267,7 +267,7 @@ GO
 -- Searches TaskKeywords regardless of whether the task is active or archived.
 -- =============================================================================
 CREATE OR ALTER PROCEDURE dbo.usp_TaskKeywords_GetByTask
-    @task_id CHAR(4)
+    @task_id VARCHAR(8)
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -314,7 +314,7 @@ BEGIN
     END
 
     -- Find task_ids that match the keyword criteria
-    CREATE TABLE #matched_ids (task_id CHAR(4));
+    CREATE TABLE #matched_ids (task_id VARCHAR(8));
 
     INSERT INTO #matched_ids (task_id)
     SELECT tkw.task_id
@@ -386,7 +386,7 @@ GO
 
 -- usp_Task_Insert
 CREATE OR ALTER PROCEDURE dbo.usp_Task_Insert
-    @id          CHAR(4)       = NULL,
+    @id          VARCHAR(8)    = NULL,
     @title       NVARCHAR(500) = NULL,
     @description NVARCHAR(MAX) = NULL,
     @severity_id SMALLINT      = 2,
@@ -456,7 +456,7 @@ GO
 
 -- usp_Task_Update
 CREATE OR ALTER PROCEDURE dbo.usp_Task_Update
-    @id          CHAR(4),
+    @id          VARCHAR(8),
     @title       NVARCHAR(500) = NULL,
     @description NVARCHAR(MAX) = NULL,
     @severity_id SMALLINT      = NULL,
@@ -629,7 +629,7 @@ GO
 
 -- usp_Task_GetById
 CREATE OR ALTER PROCEDURE dbo.usp_Task_GetById
-    @id CHAR(4)
+    @id VARCHAR(8)
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -743,7 +743,8 @@ BEGIN
         FROM dbo.Tasks t
         JOIN dbo._Severity sev ON sev.id = t.severity_id
         JOIN dbo._Status   sts ON sts.id = t.status_id
-        ORDER BY t.id;
+        -- Numeric, not lexical: as strings 'T1000' sorts BEFORE 'T999'.
+        ORDER BY CAST(SUBSTRING(t.id, 2, LEN(t.id) - 1) AS INT);
 
     END TRY
     BEGIN CATCH
@@ -756,7 +757,7 @@ GO
 
 -- usp_Task_Archive  (carry plan_review_* and solution_* through to archive table)
 CREATE OR ALTER PROCEDURE dbo.usp_Task_Archive
-    @id              CHAR(4),
+    @id              VARCHAR(8),
     @archived_reason NVARCHAR(100) = 'manual'
 AS
 BEGIN

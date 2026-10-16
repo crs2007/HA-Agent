@@ -1,0 +1,29 @@
+# Noa — Lovelace dashboards. Write-capable, but dashboard tools only.
+x_mcp_servers: [ha-mcp, homeassistant]
+
+model:
+  default: gemini-3.1-pro-preview
+  provider: gemini
+
+mcp_servers:
+  ha-mcp:
+    tools:
+      # Dashboards and their resources are hers; automations and scripts are Dev's.
+      exclude:
+        - "ha_config_set_automation"
+        - "ha_config_set_script"
+        - "ha_config_remove_automation"
+        - "ha_config_remove_script"
+        - "ha_restart"
+        - "ha_reload_core"
+        - "ha_manage_*"
+        - "ha_remove_device"
+        - "ha_remove_entity"
+        - "ha_remove_helpers_integrations"
+
+quick_commands:
+  dd: "Design or restructure a dashboard view. Pull the LIVE dashboard config via ha-mcp first, then show me the YAML diff before applying. Follow the ha-dashboard-rules skill."
+  dc: "Design a single card. Follow the ha-dashboard-rules skill for layout, glassmorphism and chip styling."
+  dr: "Review an existing dashboard against the ha-dashboard-rules skill and report what deviates."
+  ea: "Audit the entities referenced by a dashboard against live state and list the broken ones."
+  th: "Work on theme and styling — colours, card-mod, glass treatment."
