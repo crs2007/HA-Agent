@@ -3,7 +3,7 @@
 /* Visual tokens mirror skyrotter/ha-appliance-electromenager-cards    */
 /* (src/core/style/card.css) so these cards sit next to theirs.        */
 /* ------------------------------------------------------------------ */
-const IL_VERSION = "2026.10.31.1";
+const IL_VERSION = "2026.10.31.3";
 const BAD = ["unavailable", "unknown"];
 
 const BASE_CSS = `

@@ -6,7 +6,7 @@
 /* Visual tokens mirror skyrotter/ha-appliance-electromenager-cards    */
 /* (src/core/style/card.css) so these cards sit next to theirs.        */
 /* ------------------------------------------------------------------ */
-const IL_VERSION = "2026.10.31.1";
+const IL_VERSION = "2026.10.31.3";
 const BAD = ["unavailable", "unknown"];
 
 const BASE_CSS = `
@@ -1231,6 +1231,584 @@ class IlWiimAmpCard extends IlApplianceCardBase {
 }
 ilRegister("il-wiim-amp-card", IlWiimAmpCard, "IL – Streaming amplifier (WiiM)",
   "WiiM Amp Ultra-style streamer: the front screen shows the real album art, title, artist and format; knob ring tracks volume; transport + volume controls.");
+
+/* ------------------------------------------------------------------ */
+/* Tami4 water bar (boil button pressed by a FingerBot)                */
+/* ------------------------------------------------------------------ */
+class IlTami4Card extends IlApplianceCardBase {
+  static get accent() { return "heat"; }
+  static get required() { return ["switch"]; }
+  static getStubConfig() { return { switch: "" }; }
+
+  entities() {
+    const c = this._config;
+    return [c.switch, c.power, c.fingerbot, c.fingerbot_battery, c.boil_script];
+  }
+
+  get css() { return `
+    .wrap { --c: var(--appliance-tami-color, #ff7043); }
+    .steam path { opacity: 0; transform-box: fill-box; transform-origin: 50% 100%; }
+    .boiling .steam path { animation: il-t4-steam 2.6s ease-out infinite; }
+    .boiling .steam path:nth-child(2) { animation-delay: .9s; }
+    .boiling .steam path:nth-child(3) { animation-delay: 1.8s; }
+    .boil-led { fill: #c9ccd0; }
+    .boiling .boil-led { fill: #ff5722; filter: drop-shadow(0 0 3px #ff5722); animation: il-t4-blink 1.2s ease-in-out infinite; }
+    .ready-led { fill: #c9ccd0; }
+    .on:not(.boiling) .ready-led { fill: #29b6f6; filter: drop-shadow(0 0 2px #29b6f6); }
+    .finger { transform: translateY(-6px); transition: transform .3s; }
+    .pressing .finger { animation: il-t4-press 1.2s ease-in-out 3; }
+    .water { fill: #9fd8f5; opacity: .55; }
+    .boiling .water { fill: #ffccbc; }
+    .bubbles circle { opacity: 0; }
+    .boiling .bubbles circle { animation: il-t4-bub 1.6s ease-in infinite; }
+    .boiling .bubbles circle:nth-child(2) { animation-delay: .5s; }
+    .boiling .bubbles circle:nth-child(3) { animation-delay: 1s; }
+    @keyframes il-t4-steam { 0% { opacity: 0; transform: translateY(4px) scale(.7); } 30% { opacity: .7; } 100% { opacity: 0; transform: translateY(-14px) scale(1.4); } }
+    @keyframes il-t4-blink { 50% { opacity: .45; } }
+    @keyframes il-t4-press { 0%, 100% { transform: translateY(-6px); } 40%, 60% { transform: translateY(0); } }
+    @keyframes il-t4-bub { 0% { opacity: 0; transform: translateY(0); } 30% { opacity: .9; } 100% { opacity: 0; transform: translateY(-9px); } }
+  `; }
+
+  get svg() { return `
+  <svg viewBox="0 0 120 140" aria-hidden="true">
+    <defs>
+      <linearGradient id="t4-body" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b9bcbf"/><stop offset=".3" stop-color="#e9eaeb"/><stop offset=".7" stop-color="#dfe0e1"/><stop offset="1" stop-color="#a9acaf"/></linearGradient>
+      <linearGradient id="t4-niche" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5d6064"/><stop offset="1" stop-color="#8d9094"/></linearGradient>
+      <linearGradient id="t4-glass" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffffff" stop-opacity=".25"/><stop offset=".5" stop-color="#ffffff" stop-opacity=".7"/><stop offset="1" stop-color="#ffffff" stop-opacity=".2"/></linearGradient>
+    </defs>
+    <ellipse cx="60" cy="128" rx="40" ry="4" fill="rgba(0,0,0,.25)"/>
+    <!-- steam from the top vent -->
+    <g class="steam" fill="#eceff1">
+      <path d="M52 22c-6-4-3-11 2-12 4-1 7 4 3 8 4 0 5 5-5 4z"/>
+      <path d="M60 20c-6-4-3-11 2-12 4-1 7 4 3 8 4 0 5 5-5 4z"/>
+      <path d="M68 22c-6-4-3-11 2-12 4-1 7 4 3 8 4 0 5 5-5 4z"/>
+    </g>
+    <!-- body -->
+    <path d="M22 26 Q22 20 30 20 H90 Q98 20 98 26 L96 108 Q96 126 78 126 H42 Q24 126 24 108 Z" fill="url(#t4-body)" stroke="#9fa3a7" stroke-width=".8"/>
+    <!-- buttons -->
+    <rect x="72" y="28" width="16" height="5" rx="2.5" fill="#f1f2f3" stroke="#b3b6b9" stroke-width=".6"/>
+    <circle class="ready-led" cx="76" cy="30.5" r="1.3"/><circle class="boil-led" cx="84" cy="30.5" r="1.3"/>
+    <rect x="76" y="37" width="7" height="5" rx="2" fill="#f1f2f3" stroke="#b3b6b9" stroke-width=".6"/>
+    <rect x="73" y="46" width="14" height="5" rx="2.5" fill="#f1f2f3" stroke="#b3b6b9" stroke-width=".6"/>
+    <!-- FingerBot pressing the boil button -->
+    <g class="finger"><rect x="80" y="19" width="8" height="8" rx="2" fill="#fafafa" stroke="#9fa3a7" stroke-width=".6"/><rect x="82.5" y="26" width="3" height="3" rx="1" fill="#ff7043"/></g>
+    <!-- dispensing niche -->
+    <path d="M38 52 Q38 40 52 40 H62 Q76 40 76 52 V100 Q76 106 70 106 H44 Q38 106 38 100 Z" fill="url(#t4-niche)"/>
+    <rect x="54" y="40" width="7" height="6" rx="1.5" fill="#c9ccd0"/>
+    <!-- glass -->
+    <path d="M47 70 L49 94 H66 L68 70 Z" fill="url(#t4-glass)" stroke="#e5e7e9" stroke-width=".8"/>
+    <path class="water" d="M47.8 78 L49 94 H66 L67.2 78 Z"/>
+    <g class="bubbles" fill="#ffffff"><circle cx="53" cy="90" r=".9"/><circle cx="58" cy="91" r="1.1"/><circle cx="62" cy="89" r=".8"/></g>
+    <!-- drip tray -->
+    <rect x="42" y="95" width="31" height="4" rx="1" fill="#b6b9bc" stroke="#8d9094" stroke-width=".5"/>
+  </svg>`; }
+
+  model() {
+    const c = this._config;
+    const sw = this._st("switch");
+    const fb = this._st("fingerbot");
+    const unavailable = !sw || BAD.includes(sw.state);
+    const on = isOn(sw);
+    const watts = num(this._st("power"));
+    const boiling = on && watts != null && watts > (c.threshold ?? 300);
+    const pressedRecently = fb && Date.now() - new Date(fb.last_changed).getTime() < 15000;
+    if (pressedRecently) { clearTimeout(this._pressTimer); this._pressTimer = setTimeout(() => { this._sig = null; if (this._hass) this.hass = this._hass; }, 15000); }
+    const bat = num(this._st("fingerbot_battery"));
+    return {
+      name: "Tami4",
+      active: boiling, unavailable,
+      cls: [on ? "on" : "", boiling ? "boiling" : "", pressedRecently ? "pressing" : ""],
+      status: unavailable ? "Unavailable" : boiling ? `Boiling · ${fmt(watts)} W` : on ? "Ready" : "Off",
+      badge: bat != null && bat < 20 ? { icon: "mdi:battery-alert", text: "FingerBot battery low", warn: true } : null,
+      tiles: [
+        c.power && { icon: "mdi:flash", val: watts == null ? "—" : `${fmt(watts)} W`, lbl: "Power", entity: c.power },
+        c.fingerbot && { icon: "mdi:gesture-tap-button", val: since(fb), lbl: "Last press", entity: c.fingerbot },
+        c.fingerbot_battery && { icon: "mdi:battery", val: bat == null ? "—" : `${fmt(bat)} %`, lbl: "FingerBot", entity: c.fingerbot_battery, warn: bat != null && bat < 20 },
+      ],
+      controls: unavailable || !c.boil_script ? [] : [
+        { key: "boil", icon: "mdi:kettle-steam", label: boiling ? "Boiling…" : "Boil", on: boiling, disabled: !on || boiling },
+      ],
+    };
+  }
+
+  control(key) {
+    if (key === "boil" && this._config.boil_script) this._call("script", "turn_on", { entity_id: this._config.boil_script });
+  }
+}
+ilRegister("il-tami4-card", IlTami4Card, "IL – Tami4 water bar",
+  "Tami4 bar with a FingerBot on the boil button: steam, bubbles and a glowing boil LED while it heats; Boil button runs your script.");
+
+/* ------------------------------------------------------------------ */
+/* Automatic air freshener (AirWick Freshmatic-style) on an ESP relay  */
+/* ------------------------------------------------------------------ */
+const IL_PUFF_MS = 12000;
+
+class IlAirwickCard extends IlApplianceCardBase {
+  static get accent() { return "active"; }
+  static get required() { return ["button"]; }
+  static getStubConfig() { return { button: "" }; }
+
+  entities() {
+    const c = this._config;
+    return [c.button, c.status, c.automation];
+  }
+
+  get css() { return `
+    .wrap { --c: var(--appliance-airwick-color, #66bb6a); }
+    .cloud path { opacity: 0; transform-box: fill-box; transform-origin: 0% 50%; }
+    .puff .cloud path { animation: il-aw-puff 2.4s ease-out 2; }
+    .puff .cloud path:nth-child(2) { animation-delay: .25s; }
+    .puff .cloud path:nth-child(3) { animation-delay: .5s; }
+    .nozzle { fill: #6e7378; }
+    .puff .nozzle { fill: var(--c); }
+    .armed .led { fill: var(--c); filter: drop-shadow(0 0 2px var(--c)); animation: il-aw-led 3s ease-in-out infinite; }
+    .led { fill: #c9cdd1; }
+    @keyframes il-aw-puff { 0% { opacity: 0; transform: translate(0, 0) scale(.4); } 25% { opacity: .85; } 100% { opacity: 0; transform: translate(22px, -10px) scale(1.6); } }
+    @keyframes il-aw-led { 50% { opacity: .3; } }
+  `; }
+
+  get svg() { return `
+  <svg viewBox="0 0 120 140" aria-hidden="true">
+    <defs>
+      <linearGradient id="aw-body" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#d9dcdf"/><stop offset=".35" stop-color="#ffffff"/><stop offset=".75" stop-color="#eef0f2"/><stop offset="1" stop-color="#c3c7cb"/></linearGradient>
+    </defs>
+    <ellipse cx="54" cy="130" rx="22" ry="3.5" fill="rgba(0,0,0,.22)"/>
+    <!-- scent cloud -->
+    <g class="cloud" fill="#e3f2e5">
+      <path d="M66 40c4-6 12-5 13 1 6-1 8 6 3 8 2 5-5 7-8 4-4 4-11 1-9-4-4-2-3-8 1-9z"/>
+      <path d="M72 34c3-4 9-3 10 1 4 0 5 4 2 6 1 4-4 5-6 2-3 3-8 0-6-3-3-2-2-6 0-6z"/>
+      <path d="M70 46c3-4 9-3 10 1 4 0 5 4 2 6 1 4-4 5-6 2-3 3-8 0-6-3-3-2-2-6 0-6z"/>
+    </g>
+    <!-- tall body, slanted top -->
+    <path d="M36 18 Q38 12 46 13 L70 22 Q74 24 73 30 L70 70 L76 120 Q76 128 66 128 H42 Q32 128 32 120 L38 70 L35 26 Q34 20 36 18 Z" fill="url(#aw-body)" stroke="#c4c8cc" stroke-width=".8"/>
+    <path d="M38 70 Q54 74 70 70" fill="none" stroke="#cfd3d7" stroke-width="1"/>
+    <!-- spray window -->
+    <path d="M48 32 Q54 26 58 34 Q62 46 54 50 Q46 50 46 42 Q46 36 48 32 Z" fill="#e7eaed" stroke="#cdd1d5" stroke-width=".8"/>
+    <path class="nozzle" d="M52 36 Q56 34 57 40 Q57 46 53 46 Q50 45 50 41 Q50 37 52 36 Z"/>
+    <!-- embossed grass -->
+    <g stroke="#d6dadd" stroke-width=".8" fill="none" stroke-linecap="round">
+      <path d="M40 126 Q41 104 39 90"/><path d="M45 126 Q46 100 48 86"/><path d="M52 126 Q50 106 53 92"/><path d="M60 126 Q61 102 58 88"/><path d="M66 126 Q65 108 68 94"/><path d="M71 126 Q70 112 71 100"/>
+    </g>
+    <circle class="led" cx="54" cy="64" r="1.6"/>
+  </svg>`; }
+
+  _toggleEntity() { return null; }
+
+  _nextRun() {
+    const times = this._config.schedule || [];
+    if (!times.length) return null;
+    const now = new Date();
+    const mins = now.getHours() * 60 + now.getMinutes();
+    const list = times.map((t) => { const [h, m] = String(t).split(":").map(Number); return h * 60 + (m || 0); }).sort((a, b) => a - b);
+    const next = list.find((m) => m > mins) ?? list[0];
+    return `${String(Math.floor(next / 60)).padStart(2, "0")}:${String(next % 60).padStart(2, "0")}${next <= mins ? " (tomorrow)" : ""}`;
+  }
+
+  model() {
+    const c = this._config;
+    const btn = this._st("button");
+    const conn = this._st("status");
+    const auto = this._st("automation");
+    const lastTs = btn && !BAD.includes(btn.state) ? new Date(btn.state).getTime() : NaN;
+    const ago = Date.now() - lastTs;
+    const puff = Number.isFinite(ago) && ago >= 0 && ago < IL_PUFF_MS;
+    if (puff) { clearTimeout(this._puffTimer); this._puffTimer = setTimeout(() => { this._sig = null; if (this._hass) this.hass = this._hass; }, IL_PUFF_MS - ago + 50); }
+    const offline = conn ? conn.state !== "on" : !btn || BAD.includes(btn.state) && !Number.isFinite(lastTs);
+    const armed = auto ? isOn(auto) : true;
+    const agoTxt = Number.isFinite(lastTs) ? since({ last_changed: btn.state }) : null;
+    const lastTxt = agoTxt == null ? "—" : agoTxt === "now" ? "Just now" : `${agoTxt} ago`;
+    return {
+      name: "Air Freshener",
+      active: puff, unavailable: !btn,
+      alert: offline,
+      cls: [puff ? "puff" : "", armed && !offline ? "armed" : ""],
+      status: offline ? "Offline" : puff ? "Spraying" : armed ? "Auto" : "Manual only",
+      tiles: [
+        { icon: "mdi:spray", val: lastTxt, lbl: "Last spray", entity: c.button },
+        c.schedule && { icon: "mdi:clock-outline", val: armed ? this._nextRun() : "Paused", lbl: "Next spray", entity: c.automation },
+        c.status && { icon: "mdi:wifi", val: offline ? "Offline" : "Online", lbl: "Device", entity: c.status, warn: offline },
+      ],
+      controls: [
+        { key: "spray", icon: "mdi:spray", label: "Spray now", disabled: offline },
+        c.automation && { key: "auto", icon: armed ? "mdi:timer-outline" : "mdi:timer-off-outline", label: armed ? "Auto on" : "Auto off", on: armed },
+      ],
+    };
+  }
+
+  control(key) {
+    const c = this._config;
+    if (key === "spray") return this._call("button", "press", { entity_id: c.button });
+    if (key === "auto" && c.automation) return this._call("automation", isOn(this._st("automation")) ? "turn_off" : "turn_on", { entity_id: c.automation });
+  }
+}
+ilRegister("il-airwick-card", IlAirwickCard, "IL – Automatic air freshener",
+  "AirWick-style freshener: puffs a scent cloud when it sprays, shows last / next spray, Spray now and automation on/off.");
+
+/* ------------------------------------------------------------------ */
+/* Mesh office chair with an occupancy / pressure sensor               */
+/* ------------------------------------------------------------------ */
+class IlOfficeChairCard extends IlApplianceCardBase {
+  static get accent() { return "active"; }
+  static get required() { return ["entity"]; }
+  static getStubConfig() { return { entity: "" }; }
+
+  entities() {
+    const c = this._config;
+    return [c.entity, c.battery];
+  }
+
+  get css() { return `
+    .wrap { --c: var(--appliance-chair-color, #26a69a); }
+    .seat { transition: transform .5s cubic-bezier(.3,1.6,.5,1); transform-box: fill-box; transform-origin: 50% 100%; }
+    .seated .seat { transform: scaleY(.82); }
+    .back { transition: transform .6s ease; transform-box: fill-box; transform-origin: 50% 100%; }
+    .seated .back { transform: rotate(-3deg); }
+    .glow { opacity: 0; transition: opacity .5s; }
+    .seated .glow { opacity: 1; animation: il-ch-glow 3s ease-in-out infinite; }
+    .stretch .glow { animation-duration: 1s; }
+    @keyframes il-ch-glow { 50% { opacity: .45; } }
+  `; }
+
+  get svg() { return `
+  <svg viewBox="0 0 120 140" aria-hidden="true">
+    <defs>
+      <pattern id="ch-mesh" width="3" height="2.4" patternUnits="userSpaceOnUse"><path d="M0 1.2 H3" stroke="#a88f6a" stroke-width=".5"/><path d="M1.5 0 V2.4" stroke="#c9b48f" stroke-width=".35"/></pattern>
+      <linearGradient id="ch-mesh-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#efe3cc"/><stop offset="1" stop-color="#c9b28c"/></linearGradient>
+      <linearGradient id="ch-frame" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#a9adb1"/><stop offset=".5" stop-color="#e3e5e7"/><stop offset="1" stop-color="#8f9397"/></linearGradient>
+      <linearGradient id="ch-seat" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cdbba4"/><stop offset="1" stop-color="#9f8d76"/></linearGradient>
+      <radialGradient id="ch-glow" cx=".5" cy=".5" r=".5"><stop offset="0" style="stop-color: var(--c); stop-opacity: .5"/><stop offset="1" style="stop-color: var(--c); stop-opacity: 0"/></radialGradient>
+    </defs>
+    <ellipse class="glow" cx="60" cy="72" rx="50" ry="56" fill="url(#ch-glow)"/>
+    <ellipse cx="60" cy="130" rx="40" ry="4" fill="rgba(0,0,0,.22)"/>
+    <!-- mesh back -->
+    <g class="back">
+      <path d="M44 16 Q66 10 86 14 Q90 40 84 72 L56 76 Q46 46 44 16 Z" fill="url(#ch-mesh-bg)"/>
+      <path d="M44 16 Q66 10 86 14 Q90 40 84 72 L56 76 Q46 46 44 16 Z" fill="url(#ch-mesh)"/>
+      <path d="M44 16 Q66 10 86 14 Q90 40 84 72 L56 76 Q46 46 44 16 Z" fill="none" stroke="#b9a483" stroke-width="1.6"/>
+      <path d="M86 14 Q93 44 86 80" fill="none" stroke="url(#ch-frame)" stroke-width="3" stroke-linecap="round"/>
+    </g>
+    <!-- arms -->
+    <path d="M34 64 Q36 76 42 84" fill="none" stroke="url(#ch-frame)" stroke-width="3.2" stroke-linecap="round"/>
+    <rect x="24" y="60" width="22" height="5" rx="2.5" fill="#4a4d51"/>
+    <path d="M84 66 Q86 76 82 84" fill="none" stroke="url(#ch-frame)" stroke-width="3.2" stroke-linecap="round"/>
+    <rect x="74" y="62" width="22" height="5" rx="2.5" fill="#4a4d51"/>
+    <!-- seat -->
+    <path class="seat" d="M32 82 Q34 76 48 76 H82 Q92 76 90 82 L86 90 Q60 94 36 90 Z" fill="url(#ch-seat)"/>
+    <rect x="42" y="90" width="40" height="5" rx="2" fill="#2f3235"/>
+    <path d="M36 96 H48" stroke="#2f3235" stroke-width="2.4" stroke-linecap="round"/>
+    <!-- gas lift + star base -->
+    <rect x="58.5" y="95" width="5" height="17" rx="1.5" fill="#1f2124"/>
+    <g fill="url(#ch-frame)">
+      <path d="M61 112 L28 120 L30 123 L61 116 Z"/><path d="M61 112 L94 120 L92 123 L61 116 Z"/>
+      <path d="M61 112 L44 126 L47 128 L62 116 Z"/><path d="M61 112 L78 126 L75 128 L60 116 Z"/>
+      <path d="M61 112 L61 128 L63 128 L63 114 Z"/>
+    </g>
+    <g fill="#1d1f22"><circle cx="29" cy="125" r="3.2"/><circle cx="93" cy="125" r="3.2"/><circle cx="45" cy="130" r="3.2"/><circle cx="77" cy="130" r="3.2"/><circle cx="62" cy="131" r="3.2"/></g>
+  </svg>`; }
+
+  _toggleEntity() { return null; }
+
+  model() {
+    const c = this._config;
+    const s = this._st("entity");
+    const unavailable = !s || BAD.includes(s.state);
+    const seated = isOn(s);
+    const mins = s ? (Date.now() - new Date(s.last_changed).getTime()) / 60000 : 0;
+    const stretch = seated && mins >= (c.stretch_after ?? 50);
+    const bat = num(this._st("battery"));
+    if (seated) { clearTimeout(this._tick); this._tick = setTimeout(() => { this._sig = null; if (this._hass) this.hass = this._hass; }, 60000); }
+    return {
+      name: "Chair",
+      active: seated, unavailable,
+      cls: [seated ? "seated" : "", stretch ? "stretch" : ""],
+      status: unavailable ? "Unavailable" : seated ? `Occupied · ${since(s)}` : "Free",
+      badge: stretch ? { icon: "mdi:human-handsup", text: "Time to stretch", warn: true } : null,
+      tiles: [
+        { icon: seated ? "mdi:seat" : "mdi:seat-outline", val: seated ? "Occupied" : "Free", lbl: "Seat", entity: c.entity },
+        { icon: "mdi:history", val: since(s), lbl: seated ? "Sitting for" : "Free for", entity: c.entity, warn: stretch },
+        c.battery && { icon: "mdi:battery", val: bat == null ? "—" : `${fmt(bat)} %`, lbl: "Sensor battery", entity: c.battery, warn: bat != null && bat < 15 },
+      ],
+    };
+  }
+}
+ilRegister("il-office-chair-card", IlOfficeChairCard, "IL – Office chair",
+  "Mesh office chair: seat compresses and glows while occupied, sitting timer and a 'Time to stretch' badge after stretch_after minutes.");
+
+/* ------------------------------------------------------------------ */
+/* Samsung Galaxy Tab (wall/kiosk tablet) with a smart charger outlet  */
+/* ------------------------------------------------------------------ */
+class IlTabletCard extends IlApplianceCardBase {
+  static get accent() { return "active"; }
+  static get required() { return ["battery"]; }
+  static getStubConfig() { return { battery: "" }; }
+
+  entities() {
+    const c = this._config;
+    return [c.battery, c.battery_state, c.charger_type, c.switch];
+  }
+
+  get css() { return `
+    .wrap { --c: var(--appliance-tablet-color, #43a047); }
+    .bolt { opacity: 0; }
+    .charging .bolt { opacity: 1; animation: il-tb-bolt 1.6s ease-in-out infinite; }
+    .fill { transition: width .6s; }
+    .low .fill { fill: #f44336; }
+    .screen-art { transition: opacity .6s; }
+    .hex { transform-box: fill-box; transform-origin: 50% 50%; animation: il-tb-hex 14s linear infinite; }
+    @keyframes il-tb-bolt { 50% { opacity: .35; } }
+    @keyframes il-tb-hex { to { transform: rotate(360deg); } }
+  `; }
+
+  get svg() { return `
+  <svg viewBox="0 0 120 140" aria-hidden="true">
+    <defs>
+      <linearGradient id="tb-back" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6a6d72"/><stop offset="1" stop-color="#3c3f43"/></linearGradient>
+      <linearGradient id="tb-screen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb199"/><stop offset=".5" stop-color="#f48aa0"/><stop offset="1" stop-color="#ffd2b8"/></linearGradient>
+      <clipPath id="tb-clip"><rect x="14" y="52" width="92" height="60" rx="2"/></clipPath>
+    </defs>
+    <ellipse cx="60" cy="124" rx="48" ry="4" fill="rgba(0,0,0,.22)"/>
+    <!-- back of the tablet -->
+    <g transform="rotate(-10 60 60)">
+      <rect x="18" y="26" width="92" height="62" rx="6" fill="url(#tb-back)"/>
+      <circle cx="100" cy="34" r="3" fill="#222" stroke="#555" stroke-width=".8"/>
+      <text x="26" y="36" font-size="3.6" font-family="sans-serif" fill="#8b8e92" letter-spacing=".4">SAMSUNG</text>
+    </g>
+    <!-- front -->
+    <rect x="10" y="48" width="100" height="68" rx="6" fill="#141517"/>
+    <rect x="14" y="52" width="92" height="60" rx="2" fill="url(#tb-screen)"/>
+    <g class="screen-art" clip-path="url(#tb-clip)" fill="none" stroke="#ffffff" stroke-opacity=".35">
+      <path class="hex" d="M78 64 L92 72 L92 88 L78 96 L64 88 L64 72 Z" stroke-width="5"/>
+      <path class="hex" d="M78 70 L87 75 L87 85 L78 90 L69 85 L69 75 Z" stroke-width="3"/>
+      <circle cx="40" cy="96" r="30" stroke-width="7" stroke-opacity=".18"/>
+    </g>
+    <!-- battery widget on screen -->
+    <rect x="20" y="58" width="34" height="12" rx="3" fill="rgba(0,0,0,.28)"/>
+    <rect x="23" y="61" width="22" height="6" rx="1.5" fill="none" stroke="#fff" stroke-width=".9"/>
+    <rect x="45.4" y="62.8" width="1.6" height="2.4" rx=".5" fill="#fff"/>
+    <rect class="fill" x="24" y="62" height="4" rx="1" fill="#fff" style="width: calc(20px * var(--bat, .5))"/>
+    <path class="bolt" d="M50 59.5 L47.5 64.6 H50 L48.6 68.5 L52.4 62.8 H49.8 Z" fill="#ffeb3b"/>
+    <!-- S Pen -->
+    <path d="M70 116 L98 92" stroke="#eceff1" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M98 92 L100.5 89.8" stroke="#b0bec5" stroke-width="1.6" stroke-linecap="round"/>
+  </svg>`; }
+
+  _toggleEntity() { return this._config.switch || null; }
+
+  model() {
+    const c = this._config;
+    const b = this._st("battery");
+    const st = this._st("battery_state");
+    const sw = this._st("switch");
+    const ct = this._st("charger_type");
+    const pct = num(b);
+    const unavailable = !b || BAD.includes(b.state);
+    const state = String(st?.state ?? "").toLowerCase();
+    const charging = state === "charging" || state === "full" && isOn(sw);
+    const low = pct != null && pct <= (c.low ?? 20);
+    const stateTxt = state ? state[0].toUpperCase() + state.slice(1).replace(/_/g, " ") : "—";
+    return {
+      name: "Tablet",
+      active: charging, unavailable, alert: low && !charging,
+      cls: [charging ? "charging" : "", low ? "low" : ""],
+      vars: { "--bat": pct == null ? ".5" : String(Math.max(.04, Math.min(1, pct / 100))) },
+      status: unavailable ? "Unavailable" : `${pct == null ? "—" : fmt(pct) + " %"} · ${stateTxt}`,
+      tiles: [
+        { icon: charging ? "mdi:battery-charging" : "mdi:battery", val: pct == null ? "—" : `${fmt(pct)} %`, lbl: "Battery", entity: c.battery, warn: low },
+        c.battery_state && { icon: "mdi:battery-sync", val: stateTxt, lbl: "State", entity: c.battery_state },
+        c.switch && { icon: "mdi:power-plug", val: isOn(sw) ? "On" : "Off", lbl: "Charger", entity: c.switch },
+        c.charger_type && ct && !BAD.includes(ct.state) && ct.state !== "none" && { icon: "mdi:usb-c-port", val: ct.state.toUpperCase(), lbl: "Charger type", entity: c.charger_type },
+      ],
+    };
+  }
+}
+ilRegister("il-tablet-card", IlTabletCard, "IL – Samsung tablet",
+  "Galaxy Tab with S Pen: on-screen battery widget, charging bolt, and the smart charger outlet as power button.");
+
+/* ------------------------------------------------------------------ */
+/* Google Nest Mini smart speaker                                      */
+/* ------------------------------------------------------------------ */
+class IlNestMiniCard extends IlApplianceCardBase {
+  static get accent() { return "active"; }
+  static get required() { return ["entity"]; }
+  static getStubConfig() { return { entity: "" }; }
+
+  entities() { return [this._config.entity]; }
+
+  get css() { return `
+    .wrap { --c: var(--appliance-nest-color, #4285f4); }
+    .dot-led { fill: #d9dcdf; transition: fill .4s; }
+    .awake .dot-led { fill: #ffffff; filter: drop-shadow(0 0 1.5px #ffffff); }
+    .playing .dot-led { animation: il-nm-wave 1.2s ease-in-out infinite; }
+    .playing .dot-led:nth-of-type(2) { animation-delay: .15s; }
+    .playing .dot-led:nth-of-type(3) { animation-delay: .3s; }
+    .playing .dot-led:nth-of-type(4) { animation-delay: .45s; }
+    .muted .dot-led { fill: #ffa726; filter: drop-shadow(0 0 2px #ffa726); animation: none; }
+    .notes path { opacity: 0; }
+    .playing .notes path { animation: il-nm-note 2.4s ease-out infinite; }
+    .playing .notes path:nth-child(2) { animation-delay: 1.2s; }
+    @keyframes il-nm-wave { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.6px); } }
+    @keyframes il-nm-note { 0% { opacity: 0; transform: translate(0, 0); } 25% { opacity: .9; } 100% { opacity: 0; transform: translate(8px, -16px); } }
+  `; }
+
+  get svg() { return `
+  <svg viewBox="0 0 120 140" aria-hidden="true">
+    <defs>
+      <radialGradient id="nm-body" cx=".42" cy=".3" r=".8"><stop offset="0" stop-color="#ffffff"/><stop offset=".6" stop-color="#e6e8ea"/><stop offset="1" stop-color="#c3c7cb"/></radialGradient>
+      <pattern id="nm-fabric" width="2.2" height="2.2" patternUnits="userSpaceOnUse"><circle cx="1.1" cy="1.1" r=".45" fill="#b8bcc0" fill-opacity=".55"/></pattern>
+      <clipPath id="nm-clip"><path d="M14 92 Q14 58 60 56 Q106 58 106 92 Q106 108 60 110 Q14 108 14 92 Z"/></clipPath>
+    </defs>
+    <path d="M60 10 V56" stroke="#e3e5e7" stroke-width="2.4"/>
+    <g class="notes" fill="var(--c)">
+      <path d="M86 52 v-9 l7 -2 v8 a2.6 2 0 1 1 -1.6 -1.8 v-4 l-3.8 1.1 v6.6 a2.6 2 0 1 1 -1.6 -1.8 z"/>
+      <path d="M28 54 v-8 a2.6 2 0 1 0 1.6 1.8 v-4 l4 -1 v-1.6 l-5.6 1.6 z"/>
+    </g>
+    <ellipse cx="60" cy="116" rx="44" ry="5" fill="rgba(0,0,0,.2)"/>
+    <path d="M18 100 Q20 112 60 113 Q100 112 102 100" fill="#d7dadd"/>
+    <path d="M14 92 Q14 58 60 56 Q106 58 106 92 Q106 108 60 110 Q14 108 14 92 Z" fill="url(#nm-body)" stroke="#aeb3b8" stroke-width=".9"/>
+    <rect x="10" y="50" width="100" height="66" fill="url(#nm-fabric)" clip-path="url(#nm-clip)"/>
+    <g>
+      <circle class="dot-led" cx="51" cy="68" r="1.9"/><circle class="dot-led" cx="57" cy="67.4" r="1.9"/>
+      <circle class="dot-led" cx="63" cy="67.4" r="1.9"/><circle class="dot-led" cx="69" cy="68" r="1.9"/>
+    </g>
+  </svg>`; }
+
+  _toggleEntity() { return null; }
+
+  model() {
+    const c = this._config;
+    const mp = this._st("entity");
+    const a = mp?.attributes || {};
+    const st = String(mp?.state ?? "unavailable").toLowerCase();
+    const unavailable = !mp || BAD.includes(st);
+    const playing = st === "playing";
+    const muted = a.is_volume_muted === true;
+    const vol = Number(a.volume_level);
+    const track = [a.media_title, a.media_artist].filter(Boolean).join(" · ");
+    return {
+      name: "Nest Mini",
+      active: playing, unavailable,
+      cls: [playing ? "playing" : "", !unavailable && st !== "off" ? "awake" : "", muted ? "muted" : ""],
+      status: unavailable ? "Unavailable" : playing ? (track || "Playing") : st === "paused" ? "Paused" : muted ? "Muted" : st === "off" ? "Off" : "Idle",
+      tiles: [
+        { icon: muted ? "mdi:volume-off" : "mdi:volume-high", val: muted ? "Muted" : Number.isFinite(vol) ? `${Math.round(vol * 100)} %` : "—", lbl: "Volume", entity: c.entity },
+        (playing || st === "paused") && a.media_title && { icon: "mdi:music", val: a.media_title, lbl: a.media_artist || "Track", entity: c.entity },
+      ],
+      controls: unavailable ? [] : [
+        { key: "play", icon: playing ? "mdi:pause" : "mdi:play", title: playing ? "Pause" : "Play", on: playing },
+        { key: "vol_down", icon: "mdi:volume-minus", title: "Volume down" },
+        { key: "vol_up", icon: "mdi:volume-plus", title: "Volume up" },
+      ],
+    };
+  }
+
+  control(key) {
+    const id = this._config.entity;
+    const map = { play: "media_play_pause", vol_down: "volume_down", vol_up: "volume_up" };
+    if (map[key]) this._call("media_player", map[key], { entity_id: id });
+  }
+}
+ilRegister("il-nest-mini-card", IlNestMiniCard, "IL – Google Nest Mini",
+  "Nest Mini fabric speaker: the four LEDs wave while it plays (orange when muted), music notes float up; play/pause and volume.");
+
+/* ------------------------------------------------------------------ */
+/* Arylic A30+/A50+ streaming amp (silver box, black face, antennas)   */
+/* ------------------------------------------------------------------ */
+const IL_VU_COLS = 4;
+const IL_VU_ROWS = 6;
+const ilVuGrid = (x0, cls) => {
+  let s = "";
+  for (let col = 0; col < IL_VU_COLS; col++) for (let row = 0; row < IL_VU_ROWS; row++)
+    s += `<circle class="${cls}" style="--r:${IL_VU_ROWS - 1 - row}; animation-delay:${(col * 0.13 + row * 0.04).toFixed(2)}s" cx="${x0 + col * 2.2}" cy="${84 + row * 2.2}" r=".65"/>`;
+  return s;
+};
+
+class IlArylicAmpCard extends IlApplianceCardBase {
+  static get accent() { return "active"; }
+  static get required() { return ["entity"]; }
+  static getStubConfig() { return { entity: "" }; }
+
+  entities() {
+    const c = this._config;
+    return [c.entity, c.input, c.switch];
+  }
+
+  get css() { return `
+    .wrap { --c: var(--appliance-arylic-color, #29b6f6); }
+    .vu { fill: #4a4d52; }
+    .awake .vu { fill: #9ea3a8; }
+    .playing .vu { animation: il-ar-vu .7s ease-in-out infinite alternate; }
+    .logo { fill: #7d8186; transition: fill .4s; }
+    .awake .logo { fill: #e9ecef; }
+    @keyframes il-ar-vu { 0% { fill: #4a4d52; } 60% { fill: var(--c); filter: drop-shadow(0 0 1px var(--c)); } 100% { fill: #9ea3a8; } }
+  `; }
+
+  get svg() { return `
+  <svg viewBox="0 0 120 140" aria-hidden="true">
+    <defs>
+      <linearGradient id="ar-top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f6f7f8"/><stop offset=".6" stop-color="#d5d8db"/><stop offset="1" stop-color="#b9bdc1"/></linearGradient>
+      <linearGradient id="ar-side" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#c3c7cb"/><stop offset="1" stop-color="#e6e8ea"/></linearGradient>
+      <linearGradient id="ar-face" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2a2c2f"/><stop offset="1" stop-color="#0d0e0f"/></linearGradient>
+    </defs>
+    <ellipse cx="62" cy="112" rx="52" ry="6" fill="rgba(0,0,0,.22)"/>
+    <!-- antennas -->
+    <rect x="22" y="24" width="4" height="46" rx="2" fill="#1a1b1d" transform="rotate(-4 24 70)"/>
+    <rect x="66" y="16" width="4" height="46" rx="2" fill="#1a1b1d"/>
+    <rect x="21" y="66" width="6" height="6" rx="1.5" fill="#2a2c2f"/><rect x="65" y="58" width="6" height="6" rx="1.5" fill="#2a2c2f"/>
+    <!-- chassis: top, left side, face -->
+    <path d="M28 66 L74 56 L112 70 L66 82 Z" fill="url(#ar-top)"/>
+    <path d="M28 66 L66 82 L66 108 L28 92 Z" fill="url(#ar-side)"/>
+    <path d="M66 82 L112 70 L112 94 L66 108 Z" fill="url(#ar-face)"/>
+    <path d="M66 82 L112 70" stroke="#ffffff" stroke-opacity=".6" stroke-width=".6"/>
+    <!-- face: logo + VU dot grids (skewed into the face plane) -->
+    <g transform="matrix(1 -0.26 0 1 0 17.2)">
+      <g>${ilVuGrid(70, "vu")}</g>
+      <g>${ilVuGrid(101, "vu")}</g>
+      <text class="logo" x="80" y="94" font-size="7" font-family="sans-serif" font-weight="300">Arylic</text>
+    </g>
+  </svg>`; }
+
+  _toggleEntity() { return this._config.switch || null; }
+
+  model() {
+    const c = this._config;
+    const mp = this._st("entity");
+    const a = mp?.attributes || {};
+    const st = String(mp?.state ?? "unavailable").toLowerCase();
+    const offline = !mp || BAD.includes(st);
+    const playing = st === "playing";
+    const vol = Number(a.volume_level);
+    const input = this._st("input");
+    const src = input && !BAD.includes(input.state) ? input.state : a.source;
+    const hasPower = !!(c.power_on || c.power_off);
+    return {
+      name: "Arylic Amp",
+      active: playing, unavailable: offline && !hasPower,
+      cls: [!offline && st !== "off" ? "awake" : "", playing ? "playing" : ""],
+      status: offline ? (hasPower ? "Standby" : "Unavailable") : playing ? `Playing${a.media_title ? ` · ${a.media_title}` : ""}` : st === "paused" ? "Paused" : "Ready",
+      tiles: [
+        { icon: "mdi:volume-high", val: Number.isFinite(vol) && !offline ? `${Math.round(vol * 100)} %` : "—", lbl: "Volume", entity: c.entity },
+        { icon: "mdi:import", val: offline ? "—" : src || "—", lbl: "Input", entity: c.input || c.entity },
+      ],
+      controls: [
+        hasPower && (offline
+          ? c.power_on && { key: "power_on", icon: "mdi:power", label: "Power on" }
+          : c.power_off && { key: "power_off", icon: "mdi:power-sleep", label: "Standby" }),
+        !offline && { key: "play", icon: playing ? "mdi:pause" : "mdi:play", title: playing ? "Pause" : "Play", on: playing },
+        !offline && { key: "vol_down", icon: "mdi:volume-minus", title: "Volume down" },
+        !offline && { key: "vol_up", icon: "mdi:volume-plus", title: "Volume up" },
+      ],
+    };
+  }
+
+  control(key) {
+    const c = this._config;
+    if (key === "power_on" || key === "power_off") return this._call("script", "turn_on", { entity_id: c[key] });
+    const map = { play: "media_play_pause", vol_down: "volume_down", vol_up: "volume_up" };
+    if (map[key]) this._call("media_player", map[key], { entity_id: c.entity });
+  }
+}
+ilRegister("il-arylic-amp-card", IlArylicAmpCard, "IL – Arylic amp",
+  "Arylic A30+/A50+ box with antennas: the two dot grids on the black face pulse as a VU meter while playing; Power on / Standby via scripts.");
 
 /* ------------------------------------------------------------------ */
 /* Card picker registration                                            */

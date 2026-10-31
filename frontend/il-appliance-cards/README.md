@@ -100,6 +100,52 @@ Buttons: previous, play/pause, next, volume −, mute, volume +. The knob ring t
 
 Buttons: dimmer, brighter, colour presets.
 
+### `il-tami4-card`
+| Option | Description |
+|---|---|
+| `switch` *(required)* | Tami4 plug |
+| `power`, `threshold` | Power sensor. It counts as boiling above `threshold` (default 300 W) |
+| `fingerbot`, `fingerbot_battery` | FingerBot switch (pressing animation for 15 s after it changes) and its battery. Below 20 % shows a warning badge |
+| `boil_script` | Script the **Boil** button runs |
+
+### `il-airwick-card`
+| Option | Description |
+|---|---|
+| `button` *(required)* | Spray `button.*`. Its state (last-press time) drives the puff animation and the "Last spray" tile |
+| `status` | Connectivity binary sensor (Online / Offline) |
+| `automation` | Spray automation. The **Auto on/off** button toggles it |
+| `schedule` | List of `"HH:MM"` times, used for the "Next spray" tile |
+
+### `il-office-chair-card`
+| Option | Description |
+|---|---|
+| `entity` *(required)* | Occupancy / pressure binary sensor |
+| `battery` | Sensor battery |
+| `stretch_after` | Minutes seated before the **Time to stretch** badge appears (default 50) |
+
+### `il-tablet-card`
+| Option | Description |
+|---|---|
+| `battery` *(required)* | Battery level sensor. It drives the on-screen widget |
+| `battery_state`, `charger_type` | Companion-app battery state and charger type |
+| `switch` | Smart charger outlet, used as the power button |
+| `low` | Low-battery threshold (default 20 %) |
+
+### `il-nest-mini-card`
+| Option | Description |
+|---|---|
+| `entity` *(required)* | `media_player.*` (use the Music Assistant player) |
+
+Buttons: play/pause, volume −, volume +. The LEDs wave while playing and turn orange when muted.
+
+### `il-arylic-amp-card`
+| Option | Description |
+|---|---|
+| `entity` *(required)* | `media_player.*` |
+| `input` | Current-input sensor |
+| `power_on`, `power_off` | Scripts for the **Power on** / **Standby** button. When set, "unavailable" is shown as Standby |
+| `switch` | Optional outlet for the power button |
+
 ### `il-laser-printer-card`
 | Option | Description |
 |---|---|

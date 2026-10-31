@@ -137,6 +137,12 @@ HACS **skyrotter/ha-appliance-electromenager-cards** (`custom:appliance-<kind>-c
 - `il-microphone-card` — RODE NT1 5th gen, office mic socket (Switches)
 - `il-floor-lamp-card` — RGB corner pole lamp = "Smart LR LED" `light.living_room_smart_light_safe` (Living-Room, Lights)
 - `il-aroma-diffuser-card` redrawn as the white onion diffuser (LIGHT/MIST buttons, seam light)
+- `il-tami4-card` — Tami4 on `switch.zigbee_balcony_outlet_l2`; boil = `script.alexa_coffee` (FingerBot), boil detection on `sensor.shellybalconyoutlet_power` (balcony)
+- `il-airwick-card` — ESP spray `button.spray_spray` + `automation.airwick_spray` schedule (Living-Room, next to Activate Aroma)
+- `il-office-chair-card` — office (`zigbee_office_chair_contact`) + Ofri (`zigbee_ofri_chair_sensor_pressure`), same mesh-chair drawing, stretch badge after 50 min (office, ofri, sensors) — keep it OUT of 3–4-wide horizontal-stacks (too narrow)
+- `il-tablet-card` — Galaxy Tab A7 Lite kiosk, charger `switch.zigbee_tablet_power_outlet_l2` (Living-Room, replaced glance + picture-elements)
+- `il-nest-mini-card` — 6 Nest Minis on their **Music Assistant** players (`*_speaker` / `*_speaker_2` with `app_id: music_assistant`, not the Cast twins); one per room view + "Speakers" grid at the bottom of Living-Room
+- `il-arylic-amp-card` — Arylic A30+ office only (A50+ retired, WiiM took its outlet); Power on / Standby via `script.arylic_a30_power_*`
 
 **Redeploy gap cards:** edit `src/` → `node frontend/il-appliance-cards/build.js` → copy `dist/il-appliance-cards.js` to `\\192.168.68.166\config\www\` → bump `?v=` on the `/local/il-appliance-cards.js` Lovelace resource (WS `lovelace/resources/update`) → hard refresh.
 
