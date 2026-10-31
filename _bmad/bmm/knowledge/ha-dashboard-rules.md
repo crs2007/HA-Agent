@@ -116,7 +116,6 @@ HACS **skyrotter/ha-appliance-electromenager-cards** (`custom:appliance-<kind>-c
 
 | Device | Card | Views |
 |---|---|---|
-| Roombas Moses / Aharon | `appliance-robot-vacuum-solo-card` (`entity_battery`, `show_area: false`) | Living-Room |
 | Washing machine (Tasmota plug) | `appliance-washer-card` (`entity: binary_sensor.washing_machine_operating`, `switch`, `power`, `energy`, `confirm_off`) | Switches, sensors |
 | Stove (`switch.stove_safe`, no power sensor) | `appliance-hob-card` with `tap_action: toggle` | kitchen, Switches |
 | Freezer (Zigbee temp) | `appliance-drawer-freezer-card` | kitchen |
@@ -130,6 +129,14 @@ HACS **skyrotter/ha-appliance-electromenager-cards** (`custom:appliance-<kind>-c
 - `il-solar-boiler-card` — dud shemesh, `switch.boiler_safe` electric boost + morning-boost schedule + sun (Switches)
 - `il-aroma-diffuser-card` — mist follows preset, mood-light halo, socket switch (Switches)
 - `il-laser-printer-card` — Brother HL-L2350DW status/toner/jam/paper (sensors)
+
+**Drawn from Sharon's product photos** (`_bmad-output/images/`, 2026-10-31) — SVGs modelled on the real devices:
+- `il-roomba-card` — Moses = Roomba **971** (silver), Aharon = Roomba **675** (black), `model:` picks the drawing (Living-Room)
+- `il-wiim-amp-card` — WiiM Amp Ultra; screen shows live album art/track; replaces the WiiM rows of "Living Room Media" (vertical-stack: TV entities + amp + sub)
+- `il-subwoofer-card` — both subs are Jamo: living room (Zigbee outlet + power + WiiM sub level, pumps with the WiiM) and office (Tuya socket)
+- `il-microphone-card` — RODE NT1 5th gen, office mic socket (Switches)
+- `il-floor-lamp-card` — RGB corner pole lamp = "Smart LR LED" `light.living_room_smart_light_safe` (Living-Room, Lights)
+- `il-aroma-diffuser-card` redrawn as the white onion diffuser (LIGHT/MIST buttons, seam light)
 
 **Redeploy gap cards:** edit `src/` → `node frontend/il-appliance-cards/build.js` → copy `dist/il-appliance-cards.js` to `\\192.168.68.166\config\www\` → bump `?v=` on the `/local/il-appliance-cards.js` Lovelace resource (WS `lovelace/resources/update`) → hard refresh.
 

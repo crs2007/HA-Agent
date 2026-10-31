@@ -10,7 +10,8 @@ const fs = require("fs");
 const path = require("path");
 
 const ROOT = __dirname;
-const FILES = ["base", "shabbat-plate", "solar-boiler", "aroma-diffuser", "laser-printer", "register"]
+const FILES = ["base", "shabbat-plate", "solar-boiler", "aroma-diffuser", "laser-printer",
+  "roomba", "subwoofer", "microphone", "floor-lamp", "wiim-amp", "register"]
   .map((n) => path.join(ROOT, "src", `${n}.js`));
 const OUT = path.join(ROOT, "dist", "il-appliance-cards.js");
 

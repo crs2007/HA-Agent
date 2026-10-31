@@ -57,6 +57,49 @@ Clicking a tile opens more-info for that tile's entity.
 | `light` | Mood light. Its `rgb_color` tints the halo |
 | `remaining`, `problem` | Timer sensor and problem binary sensor |
 
+### `il-roomba-card`
+| Option | Description |
+|---|---|
+| `entity` *(required)* | `vacuum.*` |
+| `model` | `971` / any `9xx` draws the silver 900-series with camera; `675` / any `6xx` draws the black 600-series with carry handle |
+| `battery`, `bin_full`, `charging` | Battery %, bin-full binary sensor (the `bin_full` attribute also works) and charging binary sensor |
+| `missions`, `avg_mission` | Mission counter and average mission time |
+
+Buttons: Clean / Pause / Resume and Dock (`vacuum.start` / `pause` / `return_to_base`).
+
+### `il-wiim-amp-card`
+| Option | Description |
+|---|---|
+| `entity` *(required)* | `media_player.*`. The front screen shows its `entity_picture`, title, artist and progress |
+| `switch`, `power` | Outlet switch (power button and the "Outlet off" state) and its power sensor |
+| `input`, `sample_rate`, `bit_depth` | Input sensor, plus the audio-format line (`24bit \| 192kHz`). EQ is shown when no format is known |
+
+Buttons: previous, play/pause, next, volume −, mute, volume +. The knob ring tracks `volume_level`.
+
+### `il-subwoofer-card`
+| Option | Description |
+|---|---|
+| `switch` *(required)* | Sub outlet |
+| `media_player` | The cone pumps while this player plays, faster at higher volume |
+| `power`, `threshold` | Fallback "playing" detection when there's no `media_player` (default 15 W) |
+| `energy`, `level` | Energy sensor and sub-level number (for example the WiiM subwoofer level) |
+
+### `il-microphone-card`
+| Option | Description |
+|---|---|
+| `switch` *(required)* | Mic / phantom-power outlet |
+| `live_entity` | Optional boolean. Shows the **ON AIR** badge and turns the sound arcs red |
+| `power` | Optional power sensor |
+
+### `il-floor-lamp-card`
+| Option | Description |
+|---|---|
+| `entity` *(required)* | `light.*`. The glow follows `rgb_color` / `color_temp_kelvin` and brightness, and cycles hue while an effect (except `Scene`) runs |
+| `presets` | Up to 4 `[r, g, b]` swatch buttons. Defaults: warm, pink, blue, green |
+| `power` | Optional power sensor |
+
+Buttons: dimmer, brighter, colour presets.
+
 ### `il-laser-printer-card`
 | Option | Description |
 |---|---|

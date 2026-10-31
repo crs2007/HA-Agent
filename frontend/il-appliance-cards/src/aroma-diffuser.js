@@ -20,34 +20,49 @@ class IlAromaDiffuserCard extends IlApplianceCardBase {
     .pulse .mist path { animation-iteration-count: 1; }
     .halo { opacity: 0; transition: opacity .6s; }
     .lit .halo { opacity: .85; }
-    .ring { fill: #3a3f46; transition: fill .6s; }
-    .lit .ring { fill: var(--glow, #ffb74d); filter: drop-shadow(0 0 4px var(--glow, #ffb74d)); }
+    .ring { stroke: #e3dfdc; transition: stroke .6s; }
+    .lit .ring { stroke: var(--glow, #ffb74d); filter: drop-shadow(0 0 3px var(--glow, #ffb74d)); }
+    .inner-glow { opacity: 0; transition: opacity .6s; }
+    .lit .inner-glow { opacity: .35; }
+    .btn-mist { stroke: #c9c4bf; }
+    .misting .btn-mist { stroke: #ff9100; filter: drop-shadow(0 0 2px #ff9100); }
+    .btn-light { stroke: #c9c4bf; }
+    .lit .btn-light { stroke: #ff9100; filter: drop-shadow(0 0 2px #ff9100); }
     @keyframes il-mist {
       0% { opacity: 0; transform: translateY(6px) scale(.7); }
       30% { opacity: calc(.35 + var(--mist, 1) * .3); }
-      100% { opacity: 0; transform: translateY(-34px) scale(1.5); }
+      100% { opacity: 0; transform: translateY(-20px) scale(1.5); }
     }
   `; }
 
   get svg() { return `
   <svg viewBox="0 0 120 140" aria-hidden="true">
     <defs>
-      <linearGradient id="ad-body" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#c9b79c"/><stop offset=".45" stop-color="#f3ead9"/><stop offset="1" stop-color="#b39f82"/></linearGradient>
+      <radialGradient id="ad-body" cx=".38" cy=".38" r=".75"><stop offset="0" stop-color="#ffffff"/><stop offset=".65" stop-color="#f1efed"/><stop offset="1" stop-color="#cfcbc7"/></radialGradient>
       <radialGradient id="ad-halo" cx=".5" cy=".5" r=".5"><stop offset="0" style="stop-color: var(--glow, #ffb74d); stop-opacity: .55"/><stop offset="1" style="stop-color: var(--glow, #ffb74d); stop-opacity: 0"/></radialGradient>
+      <clipPath id="ad-clip"><path d="M56 30 Q55 50 40 62 Q20 76 22 96 Q24 114 60 116 Q96 114 98 96 Q100 76 80 62 Q65 50 64 30 Z"/></clipPath>
     </defs>
-    <ellipse class="halo" cx="60" cy="108" rx="48" ry="14" fill="url(#ad-halo)"/>
+    <ellipse class="halo" cx="60" cy="96" rx="52" ry="26" fill="url(#ad-halo)"/>
+    <ellipse cx="60" cy="118" rx="36" ry="4" fill="rgba(0,0,0,.22)"/>
     <g class="mist" fill="#e8eef3">
-      <path d="M60 56c-9-6-4-16 2-18 6-2 11 6 4 12 6 0 7 8 -6 6z"/>
-      <path d="M54 54c-8-5-3-14 3-15 6-1 9 6 3 10 5 1 5 7-6 5z"/>
-      <path d="M66 55c-7-6-2-14 4-14 5 0 8 6 2 10 5 1 4 7-6 4z"/>
+      <path d="M60 32c-9-6-4-16 2-18 6-2 11 6 4 12 6 0 7 8 -6 6z"/>
+      <path d="M54 30c-8-5-3-14 3-15 6-1 9 6 3 10 5 1 5 7-6 5z"/>
+      <path d="M66 31c-7-6-2-14 4-14 5 0 8 6 2 10 5 1 4 7-6 4z"/>
     </g>
-    <!-- diffuser body: ceramic cone -->
-    <path d="M42 60 Q60 50 78 60 L90 112 Q60 122 30 112 Z" fill="url(#ad-body)" stroke="#a8977c" stroke-width="1"/>
-    <path d="M38 80 Q60 90 82 80" stroke="#d8c8ad" stroke-width="2" fill="none"/>
-    <path d="M34 96 Q60 106 86 96" stroke="#d8c8ad" stroke-width="2" fill="none"/>
-    <ellipse cx="60" cy="59" rx="10" ry="3" fill="#7f6f58"/>
-    <path class="ring" d="M30 112 Q60 122 90 112 L90 116 Q60 126 30 116 Z"/>
-    <circle cx="60" cy="104" r="3" fill="#7f6f58"/>
+    <!-- onion-shaped ceramic body with a narrow spout -->
+    <path d="M56 30 Q55 50 40 62 Q20 76 22 96 Q24 114 60 116 Q96 114 98 96 Q100 76 80 62 Q65 50 64 30 Z" fill="url(#ad-body)" stroke="#c4bfba" stroke-width=".8"/>
+    <ellipse class="inner-glow" cx="60" cy="104" rx="40" ry="12" fill="var(--glow, #ffb74d)" clip-path="url(#ad-clip)"/>
+    <ellipse cx="60" cy="30" rx="4" ry="1.4" fill="#d9d5d1" stroke="#c4bfba" stroke-width=".6"/>
+    <!-- seam light -->
+    <path class="ring" d="M22.6 89 Q60 97 97.4 89" fill="none" stroke-width="1.3"/>
+    <!-- LIGHT / MIST buttons + timer marks -->
+    <g font-family="sans-serif" font-size="2.6" fill="#8d8781" text-anchor="middle">
+      <text x="49" y="94.5">1H</text><text x="56" y="94.5">3H</text><text x="64" y="94.5">6H</text><text x="71" y="94.5">ON</text>
+    </g>
+    <rect class="btn-light" x="45" y="96" width="14" height="5" rx="2.5" fill="#f4f2f0" stroke-width="1"/>
+    <rect class="btn-mist" x="61" y="96" width="14" height="5" rx="2.5" fill="#f4f2f0" stroke-width="1"/>
+    <g font-family="sans-serif" font-size="2.4" font-weight="700" fill="#b0aaa4" text-anchor="middle"><text x="52" y="99.4">LIGHT</text><text x="68" y="99.4">MIST</text></g>
+    <rect x="36" y="114" width="6" height="2.5" rx="1" fill="#bdb8b3"/><rect x="78" y="114" width="6" height="2.5" rx="1" fill="#bdb8b3"/>
   </svg>`; }
 
   _toggleEntity() { return this._config.switch || this._config.entity; }

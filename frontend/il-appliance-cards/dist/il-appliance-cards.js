@@ -6,7 +6,7 @@
 /* Visual tokens mirror skyrotter/ha-appliance-electromenager-cards    */
 /* (src/core/style/card.css) so these cards sit next to theirs.        */
 /* ------------------------------------------------------------------ */
-const IL_VERSION = "2026.10.31.0";
+const IL_VERSION = "2026.10.31.1";
 const BAD = ["unavailable", "unknown"];
 
 const BASE_CSS = `
@@ -40,6 +40,7 @@ svg { width: 100%; height: 100%; display: block; overflow: visible; }
 .badge { display: inline-flex; align-items: center; gap: 3px; align-self: flex-start; padding: 1.5px 7px; border-radius: 7px; font-weight: 700; font-size: 11px;
   background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); border: 1px solid color-mix(in srgb, var(--c) 40%, transparent); }
 .badge:empty { display: none; }
+.badge.warn { --c: var(--ac-alert); }
 .badge ha-icon { --mdc-icon-size: 12px; }
 .toggle { width: 38px; height: 38px; border-radius: 50%; border: none; cursor: pointer; display: grid; place-items: center; flex: none;
   color: var(--secondary-text-color); background: rgba(127,127,127,.14); transition: background .2s, color .2s; }
@@ -53,6 +54,15 @@ svg { width: 100%; height: 100%; display: block; overflow: visible; }
 .lbl { display: flex; align-items: center; gap: 3px; font-size: 11px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lbl ha-icon { --mdc-icon-size: 13px; flex: none; }
 .tile.warn .val, .tile.warn .lbl { color: var(--ac-alert); }
+.controls { display: flex; gap: 6px; flex-wrap: wrap; }
+.controls:empty { display: none; }
+.ctl { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 34px; padding: 0 8px; border: none; border-radius: 10px; cursor: pointer;
+  font: inherit; font-size: 12px; font-weight: 600; color: var(--primary-text-color); background: rgba(127,127,127,.12); transition: background .2s, color .2s; white-space: nowrap; overflow: hidden; }
+.ctl:hover { background: rgba(127,127,127,.2); }
+.ctl.on { color: var(--text-primary-color, #fff); background: var(--c); }
+.ctl.icon-only { flex: 0 0 40px; padding: 0; }
+.ctl ha-icon { --mdc-icon-size: 18px; flex: none; }
+.ctl[disabled] { opacity: .4; cursor: default; }
 .st-unavailable .illus { opacity: .5; filter: grayscale(1); }
 .idle .illus svg { opacity: .78; filter: saturate(.55); transition: opacity .4s, filter .4s; }
 .active .illus { box-shadow: 0 0 22px -6px color-mix(in srgb, var(--c) 55%, transparent); }
@@ -93,6 +103,9 @@ class IlApplianceCardBase extends HTMLElement {
   get css() { return ""; }
   entities() { return []; }
   model() { return { active: false, status: "", tiles: [] }; }
+  afterRender() {}
+  control() {}
+  _call(domain, service, data) { return this._hass.callService(domain, service, data); }
 
   setConfig(config) {
     if (!config) throw new Error("Invalid configuration");
@@ -135,6 +148,7 @@ class IlApplianceCardBase extends HTMLElement {
             </div>
             <div class="stats" id="stats"></div>
           </div>
+          <div class="controls" id="controls"></div>
         </div>
       </ha-card>`;
     const card = root.querySelector("ha-card");
@@ -144,6 +158,8 @@ class IlApplianceCardBase extends HTMLElement {
     card.addEventListener("pointerleave", () => clearTimeout(holdTimer));
     card.addEventListener("click", (ev) => {
       if (held) return;
+      const ctl = ev.composedPath().find((el) => el.classList?.contains("ctl"));
+      if (ctl) { if (!ctl.disabled) this.control(ctl.dataset.ctl); return; }
       const tile = ev.composedPath().find((el) => el.classList?.contains("tile"));
       if (tile?.dataset.entity) return this._moreInfo(tile.dataset.entity);
       this._action("tap_action");
@@ -161,9 +177,13 @@ class IlApplianceCardBase extends HTMLElement {
     for (const [k, v] of Object.entries(m.vars || {})) wrap.style.setProperty(k, v);
     root.getElementById("name").textContent = this._config.name || m.name || "";
     root.getElementById("status").textContent = m.status;
+    root.getElementById("badge").classList.toggle("warn", !!m.badge?.warn);
     root.getElementById("badge").innerHTML = m.badge ? `<ha-icon icon="${esc(m.badge.icon)}"></ha-icon>${esc(m.badge.text)}` : "";
     root.getElementById("stats").innerHTML = (m.tiles || []).filter(Boolean).map((t) =>
       `<div class="tile ${t.warn ? "warn" : ""}" ${t.entity ? `data-entity="${esc(t.entity)}"` : ""}><span class="val">${esc(t.val)}</span><span class="lbl"><ha-icon icon="${esc(t.icon)}"></ha-icon>${esc(t.lbl)}</span></div>`).join("");
+    root.getElementById("controls").innerHTML = (m.controls || []).filter(Boolean).map((b) =>
+      `<button class="ctl ${b.on ? "on" : ""} ${b.label ? "" : "icon-only"}" data-ctl="${esc(b.key)}" title="${esc(b.title || b.label || b.key)}" aria-label="${esc(b.title || b.label || b.key)}" ${b.disabled ? "disabled" : ""}><ha-icon icon="${esc(b.icon)}"></ha-icon>${b.label ? `<span>${esc(b.label)}</span>` : ""}</button>`).join("");
+    this.afterRender(root, m);
     const tg = root.getElementById("toggle");
     const swId = this._toggleEntity();
     tg.hidden = !swId || this._config.show_toggle === false;
@@ -464,34 +484,49 @@ class IlAromaDiffuserCard extends IlApplianceCardBase {
     .pulse .mist path { animation-iteration-count: 1; }
     .halo { opacity: 0; transition: opacity .6s; }
     .lit .halo { opacity: .85; }
-    .ring { fill: #3a3f46; transition: fill .6s; }
-    .lit .ring { fill: var(--glow, #ffb74d); filter: drop-shadow(0 0 4px var(--glow, #ffb74d)); }
+    .ring { stroke: #e3dfdc; transition: stroke .6s; }
+    .lit .ring { stroke: var(--glow, #ffb74d); filter: drop-shadow(0 0 3px var(--glow, #ffb74d)); }
+    .inner-glow { opacity: 0; transition: opacity .6s; }
+    .lit .inner-glow { opacity: .35; }
+    .btn-mist { stroke: #c9c4bf; }
+    .misting .btn-mist { stroke: #ff9100; filter: drop-shadow(0 0 2px #ff9100); }
+    .btn-light { stroke: #c9c4bf; }
+    .lit .btn-light { stroke: #ff9100; filter: drop-shadow(0 0 2px #ff9100); }
     @keyframes il-mist {
       0% { opacity: 0; transform: translateY(6px) scale(.7); }
       30% { opacity: calc(.35 + var(--mist, 1) * .3); }
-      100% { opacity: 0; transform: translateY(-34px) scale(1.5); }
+      100% { opacity: 0; transform: translateY(-20px) scale(1.5); }
     }
   `; }
 
   get svg() { return `
   <svg viewBox="0 0 120 140" aria-hidden="true">
     <defs>
-      <linearGradient id="ad-body" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#c9b79c"/><stop offset=".45" stop-color="#f3ead9"/><stop offset="1" stop-color="#b39f82"/></linearGradient>
+      <radialGradient id="ad-body" cx=".38" cy=".38" r=".75"><stop offset="0" stop-color="#ffffff"/><stop offset=".65" stop-color="#f1efed"/><stop offset="1" stop-color="#cfcbc7"/></radialGradient>
       <radialGradient id="ad-halo" cx=".5" cy=".5" r=".5"><stop offset="0" style="stop-color: var(--glow, #ffb74d); stop-opacity: .55"/><stop offset="1" style="stop-color: var(--glow, #ffb74d); stop-opacity: 0"/></radialGradient>
+      <clipPath id="ad-clip"><path d="M56 30 Q55 50 40 62 Q20 76 22 96 Q24 114 60 116 Q96 114 98 96 Q100 76 80 62 Q65 50 64 30 Z"/></clipPath>
     </defs>
-    <ellipse class="halo" cx="60" cy="108" rx="48" ry="14" fill="url(#ad-halo)"/>
+    <ellipse class="halo" cx="60" cy="96" rx="52" ry="26" fill="url(#ad-halo)"/>
+    <ellipse cx="60" cy="118" rx="36" ry="4" fill="rgba(0,0,0,.22)"/>
     <g class="mist" fill="#e8eef3">
-      <path d="M60 56c-9-6-4-16 2-18 6-2 11 6 4 12 6 0 7 8 -6 6z"/>
-      <path d="M54 54c-8-5-3-14 3-15 6-1 9 6 3 10 5 1 5 7-6 5z"/>
-      <path d="M66 55c-7-6-2-14 4-14 5 0 8 6 2 10 5 1 4 7-6 4z"/>
+      <path d="M60 32c-9-6-4-16 2-18 6-2 11 6 4 12 6 0 7 8 -6 6z"/>
+      <path d="M54 30c-8-5-3-14 3-15 6-1 9 6 3 10 5 1 5 7-6 5z"/>
+      <path d="M66 31c-7-6-2-14 4-14 5 0 8 6 2 10 5 1 4 7-6 4z"/>
     </g>
-    <!-- diffuser body: ceramic cone -->
-    <path d="M42 60 Q60 50 78 60 L90 112 Q60 122 30 112 Z" fill="url(#ad-body)" stroke="#a8977c" stroke-width="1"/>
-    <path d="M38 80 Q60 90 82 80" stroke="#d8c8ad" stroke-width="2" fill="none"/>
-    <path d="M34 96 Q60 106 86 96" stroke="#d8c8ad" stroke-width="2" fill="none"/>
-    <ellipse cx="60" cy="59" rx="10" ry="3" fill="#7f6f58"/>
-    <path class="ring" d="M30 112 Q60 122 90 112 L90 116 Q60 126 30 116 Z"/>
-    <circle cx="60" cy="104" r="3" fill="#7f6f58"/>
+    <!-- onion-shaped ceramic body with a narrow spout -->
+    <path d="M56 30 Q55 50 40 62 Q20 76 22 96 Q24 114 60 116 Q96 114 98 96 Q100 76 80 62 Q65 50 64 30 Z" fill="url(#ad-body)" stroke="#c4bfba" stroke-width=".8"/>
+    <ellipse class="inner-glow" cx="60" cy="104" rx="40" ry="12" fill="var(--glow, #ffb74d)" clip-path="url(#ad-clip)"/>
+    <ellipse cx="60" cy="30" rx="4" ry="1.4" fill="#d9d5d1" stroke="#c4bfba" stroke-width=".6"/>
+    <!-- seam light -->
+    <path class="ring" d="M22.6 89 Q60 97 97.4 89" fill="none" stroke-width="1.3"/>
+    <!-- LIGHT / MIST buttons + timer marks -->
+    <g font-family="sans-serif" font-size="2.6" fill="#8d8781" text-anchor="middle">
+      <text x="49" y="94.5">1H</text><text x="56" y="94.5">3H</text><text x="64" y="94.5">6H</text><text x="71" y="94.5">ON</text>
+    </g>
+    <rect class="btn-light" x="45" y="96" width="14" height="5" rx="2.5" fill="#f4f2f0" stroke-width="1"/>
+    <rect class="btn-mist" x="61" y="96" width="14" height="5" rx="2.5" fill="#f4f2f0" stroke-width="1"/>
+    <g font-family="sans-serif" font-size="2.4" font-weight="700" fill="#b0aaa4" text-anchor="middle"><text x="52" y="99.4">LIGHT</text><text x="68" y="99.4">MIST</text></g>
+    <rect x="36" y="114" width="6" height="2.5" rx="1" fill="#bdb8b3"/><rect x="78" y="114" width="6" height="2.5" rx="1" fill="#bdb8b3"/>
   </svg>`; }
 
   _toggleEntity() { return this._config.switch || this._config.entity; }
@@ -627,6 +662,575 @@ class IlLaserPrinterCard extends IlApplianceCardBase {
 }
 ilRegister("il-laser-printer-card", IlLaserPrinterCard, "IL – Laser printer",
   "Mono laser printer with paper feed animation, status LED, toner gauge and jam / paper / cover alerts.");
+
+/* ------------------------------------------------------------------ */
+/* iRobot Roomba (900-series silver / 600-series black)                */
+/* ------------------------------------------------------------------ */
+const IL_ROOMBA_TOPS = {
+  /* 9xx: silver brushed plate, black camera panel, green CLEAN ring */
+  "9": `
+      <ellipse cx="60" cy="72" rx="50" ry="23" fill="url(#rb-silver)"/>
+      <ellipse cx="60" cy="72" rx="50" ry="23" fill="none" stroke="#2b2e33" stroke-width="5"/>
+      <ellipse cx="60" cy="72" rx="34" ry="15" fill="none" stroke="#c9ced4" stroke-width=".7"/>
+      <ellipse cx="60" cy="72" rx="40" ry="18" fill="none" stroke="#c9ced4" stroke-width=".7"/>
+      <path d="M47 84 L47 66 Q47 58 60 58 Q73 58 73 66 L73 84 Z" fill="#17191c"/>
+      <rect x="55" y="60" width="10" height="5" rx="1.5" fill="#2e3237"/><circle cx="60" cy="62.5" r="1.6" fill="#5b6b7d"/>
+      <ellipse class="ring" cx="60" cy="74" rx="5" ry="2.6" fill="#1f2226" stroke-width="1.4"/>
+      <circle cx="52" cy="74" r="1.1" fill="#7d8590"/><circle cx="68" cy="74" r="1.1" fill="#7d8590"/>`,
+  /* 6xx: black body, carry handle, silver CLEAN button */
+  "6": `
+      <ellipse cx="60" cy="72" rx="50" ry="23" fill="url(#rb-black)"/>
+      <ellipse cx="60" cy="72" rx="50" ry="23" fill="none" stroke="#3a3e44" stroke-width="5"/>
+      <ellipse cx="60" cy="71" rx="52.5" ry="24.5" fill="none" stroke="rgba(255,255,255,.22)" stroke-width=".8"/>
+      <path d="M22 66 Q60 44 98 66" fill="none" stroke="#3a3e44" stroke-width="3.2" stroke-linecap="round"/>
+      <ellipse cx="60" cy="72" rx="20" ry="9" fill="#1a1c1f" stroke="#33373c" stroke-width="1"/>
+      <ellipse class="ring" cx="60" cy="72" rx="7" ry="3.4" fill="url(#rb-btn)" stroke-width="1.4"/>
+      <text x="60" y="73.4" text-anchor="middle" font-size="2.6" font-family="sans-serif" fill="#55595e">CLEAN</text>
+      <text x="60" y="86" text-anchor="middle" font-size="3.4" font-family="sans-serif" font-weight="700" fill="#8a8f96">iRobot</text>`,
+};
+
+class IlRoombaCard extends IlApplianceCardBase {
+  static get accent() { return "active"; }
+  static get required() { return ["entity"]; }
+  static getStubConfig() { return { entity: "", model: "971" }; }
+
+  entities() {
+    const c = this._config;
+    return [c.entity, c.battery, c.bin_full, c.charging, c.missions, c.avg_mission, c.cleaning_time];
+  }
+
+  get css() { return `
+    .wrap { --c: var(--appliance-roomba-color, #43a047); }
+    .bot { transition: transform 1.2s ease-in-out; }
+    .cleaning .bot { animation: il-wander 9s ease-in-out infinite; }
+    .returning .bot { animation: il-return 3s ease-in-out infinite; }
+    .brush { transform-box: fill-box; transform-origin: 50% 50%; }
+    .cleaning .brush { animation: il-brush .35s linear infinite; }
+    .ring { stroke: #3a3f46; }
+    .cleaning .ring, .returning .ring { stroke: #4caf50; filter: drop-shadow(0 0 2px #4caf50); }
+    .charging .ring { stroke: #ffb300; animation: il-breathe 2.4s ease-in-out infinite; }
+    .error .ring { stroke: #f44336; animation: il-breathe .8s ease-in-out infinite; }
+    .dock-led { fill: #3a3f46; }
+    .docked .dock-led { fill: #4caf50; filter: drop-shadow(0 0 2px #4caf50); }
+    .charging .dock-led { animation: il-breathe 2.4s ease-in-out infinite; }
+    .dust circle { opacity: 0; }
+    .cleaning .dust circle { animation: il-dust 1.6s ease-out infinite; }
+    .cleaning .dust circle:nth-child(2) { animation-delay: .5s; }
+    .cleaning .dust circle:nth-child(3) { animation-delay: 1s; }
+    @keyframes il-wander { 0%, 100% { transform: translate(0, 8px); } 25% { transform: translate(-7px, 13px); } 50% { transform: translate(5px, 16px); } 75% { transform: translate(8px, 10px); } }
+    @keyframes il-return { 0%, 100% { transform: translate(0, 10px); } 50% { transform: translate(0, 4px); } }
+    @keyframes il-brush { to { transform: rotate(360deg); } }
+    @keyframes il-breathe { 50% { opacity: .35; } }
+    @keyframes il-dust { 0% { opacity: .8; transform: translate(0, 0); } 100% { opacity: 0; transform: translate(-6px, 4px); } }
+  `; }
+
+  get svg() {
+    const series = String(this._config?.model || "971").trim()[0] === "6" ? "6" : "9";
+    return `
+  <svg viewBox="0 0 120 140" aria-hidden="true">
+    <defs>
+      <linearGradient id="rb-silver" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f4f6f8"/><stop offset=".6" stop-color="#d7dce1"/><stop offset="1" stop-color="#b3bac2"/></linearGradient>
+      <linearGradient id="rb-black" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c2f34"/><stop offset="1" stop-color="#16181b"/></linearGradient>
+      <linearGradient id="rb-side" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3d4146"/><stop offset="1" stop-color="#15171a"/></linearGradient>
+      <radialGradient id="rb-btn" cx=".4" cy=".35" r=".7"><stop offset="0" stop-color="#f1f3f5"/><stop offset="1" stop-color="#9ba2a9"/></radialGradient>
+    </defs>
+    <!-- Home base -->
+    <g>
+      <path d="M42 30 H78 L82 52 H38 Z" fill="#1d2023"/>
+      <rect x="44" y="26" width="32" height="6" rx="3" fill="#2a2d31"/>
+      <circle class="dock-led" cx="60" cy="38" r="1.8"/>
+      <rect x="40" y="50" width="40" height="4" rx="1.5" fill="#14161a"/>
+    </g>
+    <ellipse cx="60" cy="108" rx="50" ry="10" fill="rgba(0,0,0,.28)"/>
+    <g class="bot" style="transform: translate(0, 10px)">
+      <!-- body side -->
+      <path d="M10 72 V82 A50 23 0 0 0 110 82 V72 Z" fill="url(#rb-side)"/>
+      <path d="M38 92 Q60 98 82 92 L82 86 Q60 92 38 86 Z" fill="#26292d" stroke="#3a3e44" stroke-width=".6"/>
+      <path d="M44 89 H76 M44 91.5 H76" stroke="#3d4147" stroke-width=".7"/>
+      ${IL_ROOMBA_TOPS[series]}
+      <!-- side brush -->
+      <g class="brush" stroke="#e8eaec" stroke-width="1.1" stroke-linecap="round">
+        <path d="M22 92 l-12 3 M22 92 l7 -9 M22 92 l5 10"/><circle cx="22" cy="92" r="1.6" fill="#555a60" stroke="none"/>
+      </g>
+      <g class="dust" fill="#9e9e9e"><circle cx="12" cy="97" r="1"/><circle cx="16" cy="100" r=".8"/><circle cx="10" cy="93" r=".9"/></g>
+    </g>
+  </svg>`;
+  }
+
+  model() {
+    const c = this._config;
+    const v = this._st("entity");
+    const raw = String(v?.state ?? "unavailable").toLowerCase();
+    const unavailable = !v || BAD.includes(raw);
+    const batt = num(this._st("battery"));
+    const binFull = isOn(this._st("bin_full")) || v?.attributes?.bin_full === true;
+    const charging = isOn(this._st("charging"));
+    const cleaning = raw === "cleaning";
+    const returning = raw === "returning";
+    const docked = raw === "docked";
+    const error = raw === "error";
+    const LABEL = { cleaning: "Cleaning", docked: charging ? "Docked · charging" : "Docked", returning: "Returning to dock", paused: "Paused", idle: "Idle", error: "Error" };
+    const avg = this._st("avg_mission");
+    return {
+      name: "Roomba",
+      active: cleaning || returning, unavailable, alert: error || binFull,
+      cls: [raw, charging ? "charging" : ""],
+      status: unavailable ? "Unavailable" : (LABEL[raw] || raw) + (cleaning ? ` · ${since(v)}` : ""),
+      badge: binFull ? { icon: "mdi:delete-alert", text: "Bin full", warn: true } : null,
+      tiles: [
+        c.battery && { icon: charging ? "mdi:battery-charging" : "mdi:battery", val: batt == null ? "—" : `${fmt(batt)} %`, lbl: "Battery", entity: c.battery, warn: batt != null && batt < 20 },
+        { icon: "mdi:delete-variant", val: binFull ? "Full" : "OK", lbl: "Bin", entity: c.bin_full || c.entity, warn: binFull },
+        c.missions && { icon: "mdi:counter", val: fmt(num(this._st("missions"))), lbl: "Missions", entity: c.missions },
+        c.avg_mission && { icon: "mdi:timer-outline", val: avg && !BAD.includes(avg.state) ? `${fmt(num(avg))} ${avg.attributes.unit_of_measurement || "min"}` : "—", lbl: "Avg mission", entity: c.avg_mission },
+      ],
+      controls: unavailable ? [] : [
+        cleaning ? { key: "pause", icon: "mdi:pause", label: "Pause" } : { key: "start", icon: "mdi:play", label: raw === "paused" ? "Resume" : "Clean" },
+        { key: "dock", icon: "mdi:home-import-outline", label: "Dock", disabled: docked, on: returning },
+      ],
+    };
+  }
+
+  control(key) {
+    const id = this._config.entity;
+    const svc = { start: "start", pause: "pause", dock: "return_to_base" }[key];
+    if (svc) this._call("vacuum", svc, { entity_id: id });
+  }
+}
+ilRegister("il-roomba-card", IlRoombaCard, "IL – iRobot Roomba",
+  "Roomba 9xx (silver) or 6xx (black) on its Home Base: wanders and spins its side brush while cleaning, ring colour follows charging / error.");
+
+/* ------------------------------------------------------------------ */
+/* Subwoofer (Jamo-style black ash cabinet, front-firing woofer)       */
+/* ------------------------------------------------------------------ */
+class IlSubwooferCard extends IlApplianceCardBase {
+  static get accent() { return "active"; }
+  static get required() { return ["switch"]; }
+  static getStubConfig() { return { switch: "" }; }
+
+  entities() {
+    const c = this._config;
+    return [c.switch, c.power, c.energy, c.media_player, c.level];
+  }
+
+  get css() { return `
+    .cone { transform-box: fill-box; transform-origin: 50% 50%; }
+    .playing .cone { animation: il-thump calc(.46s / var(--beat, 1)) cubic-bezier(.3,0,.2,1) infinite; }
+    .waves path { opacity: 0; }
+    .playing .waves path { animation: il-wave 1.4s ease-out infinite; }
+    .playing .waves path:nth-child(2) { animation-delay: .45s; }
+    .playing .waves path:nth-child(3) { animation-delay: .9s; }
+    .led { fill: #2a2d31; }
+    .on .led { fill: #4fc3f7; filter: drop-shadow(0 0 2px #4fc3f7); }
+    @keyframes il-thump { 0%, 100% { transform: scale(1); } 18% { transform: scale(1.07); } 40% { transform: scale(.985); } }
+    @keyframes il-wave { 0% { opacity: .7; transform: translateX(0); } 100% { opacity: 0; transform: translateX(-6px); } }
+  `; }
+
+  get svg() { return `
+  <svg viewBox="0 0 120 140" aria-hidden="true">
+    <defs>
+      <linearGradient id="sw-front" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2d2f33"/><stop offset="1" stop-color="#17181b"/></linearGradient>
+      <linearGradient id="sw-side" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#1f2124"/><stop offset="1" stop-color="#2b2d31"/></linearGradient>
+      <pattern id="sw-grain" width="6" height="40" patternUnits="userSpaceOnUse"><path d="M1 0 Q2 20 1 40 M4 0 Q3 20 4 40" stroke="#ffffff" stroke-opacity=".035" fill="none"/></pattern>
+      <radialGradient id="sw-cone" cx=".45" cy=".4" r=".6"><stop offset="0" stop-color="#e6e8ea"/><stop offset=".55" stop-color="#b9bdc2"/><stop offset="1" stop-color="#8c9197"/></radialGradient>
+      <radialGradient id="sw-cap" cx=".4" cy=".35" r=".6"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c3c7cc"/></radialGradient>
+    </defs>
+    <ellipse cx="60" cy="126" rx="44" ry="5" fill="rgba(0,0,0,.28)"/>
+    <!-- cabinet -->
+    <path d="M78 26 L102 18 L102 112 L78 122 Z" fill="url(#sw-side)"/>
+    <path d="M78 26 L102 18 L102 112 L78 122 Z" fill="url(#sw-grain)"/>
+    <path d="M14 22 L40 14 L102 18 L78 26 Z" fill="#34363a"/>
+    <rect x="14" y="22" width="64" height="100" rx="2" fill="url(#sw-front)"/>
+    <rect x="14" y="22" width="64" height="100" rx="2" fill="url(#sw-grain)"/>
+    <!-- woofer -->
+    <circle cx="46" cy="58" r="27" fill="#0d0e10"/>
+    <circle cx="46" cy="58" r="24" fill="#1b1c1f" stroke="#2c2e32" stroke-width="2"/>
+    <g class="cone">
+      <circle cx="46" cy="58" r="19" fill="url(#sw-cone)"/>
+      <circle cx="46" cy="58" r="9" fill="url(#sw-cap)"/>
+    </g>
+    <g fill="#3a3c40"><circle cx="21" cy="30" r="1.4"/><circle cx="70" cy="30" r="1.4"/><circle cx="21" cy="114" r="1.4"/><circle cx="70" cy="114" r="1.4"/></g>
+    <circle class="led" cx="27" cy="36" r="1.5"/>
+    <!-- bass port -->
+    <circle cx="60" cy="100" r="10" fill="#0a0b0c" stroke="#26282b" stroke-width="2.4"/>
+    <text x="64" y="118" font-size="5" font-family="sans-serif" fill="#a9adb2" letter-spacing=".2">Jamo</text>
+    <rect x="20" y="122" width="6" height="3" rx="1" fill="#0d0e10"/><rect x="66" y="122" width="6" height="3" rx="1" fill="#0d0e10"/>
+    <!-- sound waves -->
+    <g class="waves" stroke="var(--c)" stroke-width="2" fill="none" stroke-linecap="round">
+      <path d="M10 48 Q6 58 10 68"/><path d="M6 42 Q0 58 6 74"/><path d="M2 36 Q-5 58 2 80"/>
+    </g>
+  </svg>`; }
+
+  model() {
+    const c = this._config;
+    const sw = this._st("switch");
+    const mp = this._st("media_player");
+    const watts = num(this._st("power"));
+    const unavailable = !sw || BAD.includes(sw.state);
+    const on = isOn(sw);
+    const playing = on && (mp ? mp.state === "playing" : watts != null && watts > (c.threshold ?? 15));
+    const lvl = this._st("level");
+    const vol = Number(mp?.attributes?.volume_level);
+    return {
+      name: "Subwoofer",
+      active: on, unavailable,
+      cls: [on ? "on" : "", playing ? "playing" : ""],
+      vars: { "--beat": Number.isFinite(vol) ? String(0.8 + vol * 0.6) : "1" },
+      status: unavailable ? "Unavailable" : playing ? "Playing" + (mp?.attributes?.media_title ? ` · ${mp.attributes.media_title}` : "") : on ? "On · standby" : "Off",
+      tiles: [
+        c.power && { icon: "mdi:flash", val: watts == null ? "—" : `${fmt(watts, 1)} W`, lbl: "Power", entity: c.power },
+        c.energy && { icon: "mdi:lightning-bolt-circle", val: `${fmt(num(this._st("energy")), 1)} kWh`, lbl: "Energy", entity: c.energy },
+        c.level && { icon: "mdi:tune-vertical", val: lvl && !BAD.includes(lvl.state) ? `${lvl.state} ${lvl.attributes.unit_of_measurement || ""}`.trim() : "—", lbl: "Sub level", entity: c.level },
+        { icon: "mdi:history", val: since(sw), lbl: on ? "On for" : "Off for", entity: c.switch },
+      ],
+    };
+  }
+}
+ilRegister("il-subwoofer-card", IlSubwooferCard, "IL – Subwoofer",
+  "Jamo-style subwoofer cabinet: woofer cone pumps and bass waves radiate while the linked player is playing.");
+
+/* ------------------------------------------------------------------ */
+/* Studio condenser microphone (RODE NT1-style) on a shock mount       */
+/* ------------------------------------------------------------------ */
+class IlMicrophoneCard extends IlApplianceCardBase {
+  static get accent() { return "active"; }
+  static get required() { return ["switch"]; }
+  static getStubConfig() { return { switch: "" }; }
+
+  entities() {
+    const c = this._config;
+    return [c.switch, c.power, c.live_entity];
+  }
+
+  get css() { return `
+    .wrap { --c: var(--appliance-mic-color, #e53935); }
+    .gold { fill: #b8963e; transition: fill .4s; }
+    .on .gold { fill: #ffd54f; filter: drop-shadow(0 0 3px #ffd54f); }
+    .arcs path { opacity: 0; }
+    .on .arcs path { animation: il-arc 1.8s ease-out infinite; }
+    .on .arcs path:nth-child(2) { animation-delay: .6s; }
+    .on .arcs path:nth-child(3) { animation-delay: 1.2s; }
+    .live .arcs path { stroke: #ff5252; }
+    .mesh { transition: opacity .4s; opacity: .55; }
+    .on .mesh { opacity: .9; }
+    @keyframes il-arc { 0% { opacity: .85; transform: translateX(0); } 100% { opacity: 0; transform: translateX(7px); } }
+  `; }
+
+  get svg() { return `
+  <svg viewBox="0 0 120 140" aria-hidden="true">
+    <defs>
+      <linearGradient id="mc-body" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8f8a80"/><stop offset=".35" stop-color="#e2ddd2"/><stop offset=".6" stop-color="#bdb7ab"/><stop offset="1" stop-color="#7d786f"/></linearGradient>
+      <pattern id="mc-mesh" width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 1.5 H3 M1.5 0 V3" stroke="#f2f0ea" stroke-width=".55"/></pattern>
+      <radialGradient id="mc-pop" cx=".5" cy=".45" r=".6"><stop offset="0" stop-color="#2b2d30"/><stop offset="1" stop-color="#111214"/></radialGradient>
+    </defs>
+    <ellipse cx="62" cy="130" rx="34" ry="4" fill="rgba(0,0,0,.25)"/>
+    <!-- pop filter + arm -->
+    <path d="M30 70 Q30 92 34 102 L34 124" stroke="#1a1b1d" stroke-width="5" fill="none" stroke-linecap="round"/>
+    <rect x="28" y="96" width="12" height="9" rx="2" fill="#26282b"/>
+    <circle cx="32" cy="44" r="27" fill="url(#mc-pop)" stroke="#0c0d0e" stroke-width="3.5"/>
+    <text x="32" y="47" text-anchor="middle" font-size="9" font-weight="800" font-family="sans-serif" fill="#3b3e42">RØDE</text>
+    <!-- shock mount (back legs) -->
+    <path d="M52 76 L46 126 M90 76 L96 126" stroke="#141516" stroke-width="2.6" stroke-linecap="round"/>
+    <!-- mic body -->
+    <rect x="58" y="56" width="26" height="62" rx="4" fill="url(#mc-body)"/>
+    <rect x="61" y="118" width="20" height="6" rx="1.5" fill="#1b1c1e"/>
+    <!-- capsule grille -->
+    <path d="M56 58 V30 Q56 16 71 16 Q86 16 86 30 V58 Z" fill="#b9b4a8"/>
+    <path class="mesh" d="M56 58 V30 Q56 16 71 16 Q86 16 86 30 V58 Z" fill="url(#mc-mesh)"/>
+    <path d="M56 58 V30 Q56 16 71 16 Q86 16 86 30 V58 Z" fill="none" stroke="#8b867b" stroke-width="1"/>
+    <circle class="gold" cx="64" cy="64" r="2.4"/>
+    <!-- shock mount (front) -->
+    <ellipse cx="71" cy="100" rx="22" ry="5" fill="none" stroke="#141516" stroke-width="2.6"/>
+    <path d="M50 78 L92 100 M92 78 L50 100" stroke="#232427" stroke-width="1.1"/>
+    <path d="M50 76 L50 104 M92 76 L92 104" stroke="#141516" stroke-width="2.8" stroke-linecap="round"/>
+    <!-- sound arcs -->
+    <g class="arcs" stroke="#ffd54f" stroke-width="1.8" fill="none" stroke-linecap="round">
+      <path d="M92 30 Q97 37 92 44"/><path d="M98 26 Q105 37 98 48"/><path d="M104 22 Q113 37 104 52"/>
+    </g>
+  </svg>`; }
+
+  model() {
+    const c = this._config;
+    const sw = this._st("switch");
+    const unavailable = !sw || BAD.includes(sw.state);
+    const on = isOn(sw);
+    const live = isOn(this._st("live_entity"));
+    const watts = num(this._st("power"));
+    return {
+      name: "Microphone",
+      active: on, unavailable,
+      cls: [on ? "on" : "", live ? "live" : ""],
+      status: unavailable ? "Unavailable" : on ? (live ? "Live" : "Phantom power on") : "Off",
+      badge: live ? { icon: "mdi:broadcast", text: "ON AIR" } : null,
+      tiles: [
+        { icon: "mdi:microphone", val: on ? "On" : "Off", lbl: "Mic power", entity: c.switch },
+        { icon: "mdi:history", val: since(sw), lbl: on ? "On for" : "Off for", entity: c.switch },
+        c.power && { icon: "mdi:flash", val: watts == null ? "—" : `${fmt(watts, 1)} W`, lbl: "Power", entity: c.power },
+      ],
+    };
+  }
+}
+ilRegister("il-microphone-card", IlMicrophoneCard, "IL – Studio microphone",
+  "RODE NT1-style condenser mic with pop filter and shock mount; gold dot glows and sound arcs pulse while powered, ON AIR badge from an optional live entity.");
+
+/* ------------------------------------------------------------------ */
+/* RGB corner floor lamp (LED pole on a tripod)                        */
+/* ------------------------------------------------------------------ */
+const kelvinToRgb = (k) => {
+  const t = k / 100;
+  const r = t <= 66 ? 255 : 329.7 * Math.pow(t - 60, -0.1332);
+  const g = t <= 66 ? 99.47 * Math.log(t) - 161.12 : 288.12 * Math.pow(t - 60, -0.0755);
+  const b = t >= 66 ? 255 : t <= 19 ? 0 : 138.52 * Math.log(t - 10) - 305.04;
+  return [r, g, b].map((x) => Math.round(Math.max(0, Math.min(255, x))));
+};
+
+class IlFloorLampCard extends IlApplianceCardBase {
+  static get accent() { return "active"; }
+  static get required() { return ["entity"]; }
+  static getStubConfig() { return { entity: "" }; }
+
+  entities() { return [this._config.entity, this._config.power]; }
+
+  get css() { return `
+    .wrap { --c: var(--lamp, var(--ac-active)); }
+    .illus { background: radial-gradient(circle at 50% 45%, rgba(127,127,127,.10), rgba(127,127,127,.03) 70%); }
+    .glow { opacity: 0; transition: opacity .6s, fill .6s; }
+    .lit .glow { opacity: calc(.25 + var(--bri, 1) * .75); }
+    .tube { fill: #26282b; transition: fill .6s; }
+    .lit .tube { fill: var(--lamp); filter: drop-shadow(0 0 3px var(--lamp)); }
+    .lit.fx .glow, .lit.fx .tube { animation: il-hue 6s linear infinite; }
+    @keyframes il-hue { to { filter: hue-rotate(360deg); } }
+  `; }
+
+  get svg() { return `
+  <svg viewBox="0 0 120 140" aria-hidden="true">
+    <defs>
+      <radialGradient id="fl-glow" cx=".5" cy=".5" r=".5">
+        <stop offset="0" style="stop-color: var(--lamp, #fff); stop-opacity: .85"/>
+        <stop offset=".55" style="stop-color: var(--lamp, #fff); stop-opacity: .28"/>
+        <stop offset="1" style="stop-color: var(--lamp, #fff); stop-opacity: 0"/>
+      </radialGradient>
+    </defs>
+    <ellipse class="glow" cx="60" cy="62" rx="34" ry="62" fill="url(#fl-glow)"/>
+    <!-- pole -->
+    <rect x="56.5" y="8" width="7" height="110" rx="2" fill="#1b1c1e"/>
+    <rect class="tube" x="59" y="12" width="2.4" height="104" rx="1.2"/>
+    <rect x="55.5" y="5" width="9" height="6" rx="1.5" fill="#111213"/>
+    <!-- tripod base -->
+    <path d="M60 118 L34 132 M60 118 L86 132 M60 118 L60 128" stroke="#141516" stroke-width="4" stroke-linecap="round"/>
+    <rect x="55" y="114" width="10" height="7" rx="2" fill="#111213"/>
+  </svg>`; }
+
+  _toggleEntity() { return this._config.entity; }
+
+  _color(l) {
+    const a = l?.attributes || {};
+    if (Array.isArray(a.rgb_color)) return a.rgb_color;
+    if (a.color_temp_kelvin) return kelvinToRgb(a.color_temp_kelvin);
+    return [255, 214, 170];
+  }
+
+  model() {
+    const c = this._config;
+    const l = this._st("entity");
+    const unavailable = !l || BAD.includes(l.state);
+    const on = isOn(l);
+    const bri = Number(l?.attributes?.brightness);
+    const pct = Number.isFinite(bri) ? Math.round(bri / 2.55) : null;
+    const rgb = this._color(l);
+    const fx = l?.attributes?.effect;
+    const animated = on && fx && !["off", "none", "Scene"].includes(fx);
+    const a = l?.attributes || {};
+    const colorTxt = !on ? "—" : a.color_mode === "color_temp" && a.color_temp_kelvin ? `${a.color_temp_kelvin} K`
+      : `#${rgb.map((x) => x.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+    const watts = num(this._st("power"));
+    return {
+      name: "Floor Lamp",
+      active: on, unavailable,
+      cls: [on ? "lit" : "", animated ? "fx" : ""],
+      vars: { "--lamp": `rgb(${rgb.join(",")})`, "--bri": pct == null ? "1" : (pct / 100).toFixed(2) },
+      status: unavailable ? "Unavailable" : on ? `On${pct != null ? ` · ${pct}%` : ""}${fx && fx !== "off" ? ` · ${fx}` : ""}` : "Off",
+      tiles: [
+        { icon: "mdi:brightness-6", val: on && pct != null ? `${pct} %` : "—", lbl: "Brightness", entity: c.entity },
+        { icon: "mdi:palette", val: colorTxt, lbl: "Colour", entity: c.entity },
+        c.power && { icon: "mdi:flash", val: watts == null ? "—" : `${fmt(watts, 1)} W`, lbl: "Power", entity: c.power },
+      ],
+      controls: unavailable ? [] : [
+        { key: "dim", icon: "mdi:brightness-4", title: "Dimmer", disabled: !on },
+        { key: "bright", icon: "mdi:brightness-7", title: "Brighter" },
+        ...(c.presets || [[255, 147, 41], [255, 0, 80], [0, 160, 255], [120, 255, 80]]).slice(0, 4).map((p, i) =>
+          ({ key: `preset${i}`, icon: "mdi:circle", title: `rgb(${p.join(",")})`, swatch: p })),
+      ],
+    };
+  }
+
+  afterRender(root, m) {
+    root.querySelectorAll(".ctl").forEach((b, i) => {
+      const s = m.controls[i]?.swatch;
+      if (s) b.querySelector("ha-icon").style.color = `rgb(${s.join(",")})`;
+    });
+  }
+
+  control(key) {
+    const id = this._config.entity;
+    if (key === "dim") return this._call("light", "turn_on", { entity_id: id, brightness_step_pct: -20 });
+    if (key === "bright") return this._call("light", "turn_on", { entity_id: id, brightness_step_pct: 20 });
+    const i = Number(key.replace("preset", ""));
+    const p = (this._config.presets || [[255, 147, 41], [255, 0, 80], [0, 160, 255], [120, 255, 80]])[i];
+    if (p) this._call("light", "turn_on", { entity_id: id, rgb_color: p });
+  }
+}
+ilRegister("il-floor-lamp-card", IlFloorLampCard, "IL – RGB corner floor lamp",
+  "LED corner pole lamp on a tripod that glows in the light's real colour and brightness, with dim/brighten and colour presets.");
+
+/* ------------------------------------------------------------------ */
+/* Streaming amplifier (WiiM Amp Ultra-style: silver top, glass front, */
+/* colour screen with now-playing, volume knob)                        */
+/* ------------------------------------------------------------------ */
+const IL_KNOB_R = 11;
+const IL_KNOB_LEN = 2 * Math.PI * IL_KNOB_R;
+const clip = (s, n) => { s = String(s || ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+
+class IlWiimAmpCard extends IlApplianceCardBase {
+  static get accent() { return "active"; }
+  static get required() { return ["entity"]; }
+  static getStubConfig() { return { entity: "" }; }
+  getCardSize() { return 4; }
+
+  entities() {
+    const c = this._config;
+    return [c.entity, c.switch, c.power, c.input, c.sample_rate, c.bit_depth];
+  }
+
+  get css() { return `
+    .wrap { --c: var(--appliance-amp-color, #ff9f1c); }
+    .screen-on { opacity: 0; transition: opacity .5s; }
+    .awake .screen-on { opacity: 1; }
+    .vol { transition: stroke-dashoffset .5s; transform: rotate(-90deg); transform-box: fill-box; transform-origin: 50% 50%; }
+    .eq rect { transform-box: fill-box; transform-origin: 50% 100%; transform: scaleY(.25); }
+    .playing .eq rect { animation: il-eq .9s ease-in-out infinite alternate; }
+    .playing .eq rect:nth-child(2) { animation-duration: .7s; }
+    .playing .eq rect:nth-child(3) { animation-duration: 1.1s; }
+    .playing .eq rect:nth-child(4) { animation-duration: .8s; }
+    .glyph { fill: #f5a623; }
+    @keyframes il-eq { from { transform: scaleY(.2); } to { transform: scaleY(1); } }
+  `; }
+
+  get svg() { return `
+  <svg viewBox="0 0 120 140" aria-hidden="true">
+    <defs>
+      <linearGradient id="wm-top" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3f4f5"/><stop offset="1" stop-color="#c9ccd0"/></linearGradient>
+      <linearGradient id="wm-front" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c1d20"/><stop offset=".5" stop-color="#0b0b0c"/><stop offset="1" stop-color="#18191b"/></linearGradient>
+      <linearGradient id="wm-knob" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f6f7f8"/><stop offset="1" stop-color="#9aa0a6"/></linearGradient>
+      <clipPath id="wm-art-clip"><rect x="13" y="61" width="21" height="21" rx="1.5"/></clipPath>
+    </defs>
+    <ellipse cx="60" cy="108" rx="54" ry="5" fill="rgba(0,0,0,.25)"/>
+    <!-- chassis -->
+    <path d="M10 42 Q11 36 18 36 H102 Q109 36 110 42 L114 52 H6 Z" fill="url(#wm-top)"/>
+    <text x="60" y="46" text-anchor="middle" font-size="5.5" font-weight="800" font-family="sans-serif" fill="#6f747a" letter-spacing=".6" transform="rotate(180 60 44.5)">WiiM</text>
+    <rect x="4" y="52" width="112" height="46" rx="5" fill="#d4d7da"/>
+    <rect x="6" y="53.5" width="108" height="43" rx="4" fill="url(#wm-front)"/>
+    <rect x="8" y="98" width="104" height="4" rx="2" fill="#b9bdc1"/>
+    <!-- screen -->
+    <rect x="10" y="58" width="56" height="34" rx="1.5" fill="#050506"/>
+    <g class="screen-on">
+      <rect x="13" y="61" width="21" height="21" rx="1.5" fill="#1d2a4a"/>
+      <image id="wm-art" x="13" y="61" width="21" height="21" preserveAspectRatio="xMidYMid slice" clip-path="url(#wm-art-clip)"/>
+      <text id="wm-src" x="37" y="65" font-size="3.4" font-family="sans-serif" fill="#9aa0a6"></text>
+      <text id="wm-title" x="37" y="72" font-size="4.6" font-weight="700" font-family="sans-serif" fill="#ffffff"></text>
+      <text id="wm-artist" x="37" y="77.5" font-size="3.6" font-family="sans-serif" fill="#c8ccd0"></text>
+      <g class="eq" fill="var(--c)"><rect x="37" y="79" width="2" height="4"/><rect x="40" y="79" width="2" height="4"/><rect x="43" y="79" width="2" height="4"/><rect x="46" y="79" width="2" height="4"/></g>
+      <rect x="13" y="86" width="50" height=".8" fill="#3a3d41"/>
+      <rect id="wm-prog" x="13" y="86" width="0" height=".8" fill="#e8eaec"/>
+      <text id="wm-fmt" x="63" y="90.6" text-anchor="end" font-size="2.8" font-family="sans-serif" fill="#9aa0a6"></text>
+    </g>
+    <!-- knob -->
+    <circle cx="94" cy="75" r="15" fill="#0f1011"/>
+    <circle cx="94" cy="75" r="${IL_KNOB_R}" fill="none" stroke="#2a2c2f" stroke-width="2.2"/>
+    <circle class="vol" cx="94" cy="75" r="${IL_KNOB_R}" fill="none" stroke="var(--c)" stroke-width="2.2" stroke-linecap="round"
+      stroke-dasharray="${IL_KNOB_LEN.toFixed(2)}" style="stroke-dashoffset: calc(${IL_KNOB_LEN.toFixed(2)} * (1 - var(--vol, 0)))"/>
+    <circle cx="94" cy="75" r="8.6" fill="none" stroke="url(#wm-knob)" stroke-width="1.6"/>
+    <path id="wm-glyph" class="glyph" d="M92 72 L97.5 75 L92 78 Z"/>
+    <circle cx="108" cy="90" r="1.5" fill="#1d1e20" stroke="#3a3c3f" stroke-width=".6"/>
+  </svg>`; }
+
+  _toggleEntity() { return this._config.switch || null; }
+
+  model() {
+    const c = this._config;
+    const mp = this._st("entity");
+    const a = mp?.attributes || {};
+    const st = String(mp?.state ?? "unavailable").toLowerCase();
+    const outlet = this._st("switch");
+    const unavailable = !mp || BAD.includes(st);
+    const powered = outlet ? isOn(outlet) : !["off", "standby"].includes(st) && !unavailable;
+    const playing = st === "playing";
+    const vol = Number(a.volume_level);
+    const sr = num(this._st("sample_rate")), bd = num(this._st("bit_depth"));
+    const fmtTxt = [bd ? `${fmt(bd)}bit` : "", sr ? `${fmt(sr >= 1000 ? sr / 1000 : sr, 1)}kHz` : ""].filter(Boolean).join(" | ");
+    const input = this._st("input");
+    const src = input && !BAD.includes(input.state) ? input.state : a.source;
+    const watts = num(this._st("power"));
+    let status;
+    if (outlet && !isOn(outlet)) status = "Outlet off";
+    else if (unavailable) status = "Unavailable";
+    else if (playing) status = `Playing · ${a.media_title || src || ""}`.replace(/ · $/, "");
+    else if (st === "paused") status = "Paused";
+    else status = st === "idle" ? "Ready" : st.charAt(0).toUpperCase() + st.slice(1);
+    this._screen = { a, src, fmtTxt, powered: powered && !unavailable, playing };
+    const muted = a.is_volume_muted === true;
+    return {
+      name: "WiiM Amp Ultra",
+      active: playing, unavailable: unavailable && !outlet,
+      cls: [powered && !unavailable ? "awake" : "", playing ? "playing" : ""],
+      vars: { "--vol": Number.isFinite(vol) && !muted ? vol.toFixed(2) : "0" },
+      status,
+      tiles: [
+        { icon: "mdi:volume-high", val: muted ? "Muted" : Number.isFinite(vol) ? `${Math.round(vol * 100)} %` : "—", lbl: "Volume", entity: c.entity },
+        { icon: "mdi:import", val: src || "—", lbl: "Input", entity: c.input || c.entity },
+        fmtTxt ? { icon: "mdi:sine-wave", val: fmtTxt, lbl: "Audio", entity: c.sample_rate || c.bit_depth } : { icon: "mdi:equalizer", val: a.sound_mode || "—", lbl: "EQ", entity: c.entity },
+        c.power ? { icon: "mdi:flash", val: watts == null ? "—" : `${fmt(watts, 1)} W`, lbl: "Power", entity: c.power } : null,
+      ],
+      controls: unavailable ? [] : [
+        { key: "prev", icon: "mdi:skip-previous", title: "Previous" },
+        { key: "play", icon: playing ? "mdi:pause" : "mdi:play", title: playing ? "Pause" : "Play", on: playing },
+        { key: "next", icon: "mdi:skip-next", title: "Next" },
+        { key: "vol_down", icon: "mdi:volume-minus", title: "Volume down" },
+        { key: "mute", icon: muted ? "mdi:volume-off" : "mdi:volume-mute", title: muted ? "Unmute" : "Mute", on: muted },
+        { key: "vol_up", icon: "mdi:volume-plus", title: "Volume up" },
+      ],
+    };
+  }
+
+  afterRender(root) {
+    const s = this._screen;
+    if (!s) return;
+    const { a } = s;
+    const art = root.getElementById("wm-art");
+    const pic = a.entity_picture_local || a.entity_picture;
+    if (pic && art.getAttribute("href") !== pic) art.setAttribute("href", pic);
+    if (!pic) art.removeAttribute("href");
+    root.getElementById("wm-src").textContent = clip(s.src || "", 22);
+    root.getElementById("wm-title").textContent = clip(a.media_title || (s.powered ? "WiiM" : ""), 14);
+    root.getElementById("wm-artist").textContent = clip(a.media_artist || "", 18);
+    root.getElementById("wm-fmt").textContent = s.fmtTxt;
+    let frac = 0;
+    if (a.media_duration && a.media_position != null) {
+      const pos = a.media_position + (s.playing && a.media_position_updated_at ? (Date.now() - new Date(a.media_position_updated_at).getTime()) / 1000 : 0);
+      frac = Math.max(0, Math.min(1, pos / a.media_duration));
+    }
+    root.getElementById("wm-prog").setAttribute("width", (50 * frac).toFixed(1));
+    root.getElementById("wm-glyph").setAttribute("d", s.playing ? "M91.5 71.5 h2.2 v7 h-2.2 Z M95 71.5 h2.2 v7 H95 Z" : "M92 72 L97.5 75 L92 78 Z");
+  }
+
+  control(key) {
+    const id = this._config.entity;
+    const map = { prev: "media_previous_track", play: "media_play_pause", next: "media_next_track", vol_down: "volume_down", vol_up: "volume_up" };
+    if (key === "mute") return this._call("media_player", "volume_mute", { entity_id: id, is_volume_muted: !this._st("entity")?.attributes?.is_volume_muted });
+    if (map[key]) this._call("media_player", map[key], { entity_id: id });
+  }
+}
+ilRegister("il-wiim-amp-card", IlWiimAmpCard, "IL – Streaming amplifier (WiiM)",
+  "WiiM Amp Ultra-style streamer: the front screen shows the real album art, title, artist and format; knob ring tracks volume; transport + volume controls.");
 
 /* ------------------------------------------------------------------ */
 /* Card picker registration                                            */

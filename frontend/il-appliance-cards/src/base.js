@@ -3,7 +3,7 @@
 /* Visual tokens mirror skyrotter/ha-appliance-electromenager-cards    */
 /* (src/core/style/card.css) so these cards sit next to theirs.        */
 /* ------------------------------------------------------------------ */
-const IL_VERSION = "2026.10.31.0";
+const IL_VERSION = "2026.10.31.1";
 const BAD = ["unavailable", "unknown"];
 
 const BASE_CSS = `
@@ -37,6 +37,7 @@ svg { width: 100%; height: 100%; display: block; overflow: visible; }
 .badge { display: inline-flex; align-items: center; gap: 3px; align-self: flex-start; padding: 1.5px 7px; border-radius: 7px; font-weight: 700; font-size: 11px;
   background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); border: 1px solid color-mix(in srgb, var(--c) 40%, transparent); }
 .badge:empty { display: none; }
+.badge.warn { --c: var(--ac-alert); }
 .badge ha-icon { --mdc-icon-size: 12px; }
 .toggle { width: 38px; height: 38px; border-radius: 50%; border: none; cursor: pointer; display: grid; place-items: center; flex: none;
   color: var(--secondary-text-color); background: rgba(127,127,127,.14); transition: background .2s, color .2s; }
@@ -50,6 +51,15 @@ svg { width: 100%; height: 100%; display: block; overflow: visible; }
 .lbl { display: flex; align-items: center; gap: 3px; font-size: 11px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lbl ha-icon { --mdc-icon-size: 13px; flex: none; }
 .tile.warn .val, .tile.warn .lbl { color: var(--ac-alert); }
+.controls { display: flex; gap: 6px; flex-wrap: wrap; }
+.controls:empty { display: none; }
+.ctl { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 34px; padding: 0 8px; border: none; border-radius: 10px; cursor: pointer;
+  font: inherit; font-size: 12px; font-weight: 600; color: var(--primary-text-color); background: rgba(127,127,127,.12); transition: background .2s, color .2s; white-space: nowrap; overflow: hidden; }
+.ctl:hover { background: rgba(127,127,127,.2); }
+.ctl.on { color: var(--text-primary-color, #fff); background: var(--c); }
+.ctl.icon-only { flex: 0 0 40px; padding: 0; }
+.ctl ha-icon { --mdc-icon-size: 18px; flex: none; }
+.ctl[disabled] { opacity: .4; cursor: default; }
 .st-unavailable .illus { opacity: .5; filter: grayscale(1); }
 .idle .illus svg { opacity: .78; filter: saturate(.55); transition: opacity .4s, filter .4s; }
 .active .illus { box-shadow: 0 0 22px -6px color-mix(in srgb, var(--c) 55%, transparent); }
@@ -90,6 +100,9 @@ class IlApplianceCardBase extends HTMLElement {
   get css() { return ""; }
   entities() { return []; }
   model() { return { active: false, status: "", tiles: [] }; }
+  afterRender() {}
+  control() {}
+  _call(domain, service, data) { return this._hass.callService(domain, service, data); }
 
   setConfig(config) {
     if (!config) throw new Error("Invalid configuration");
@@ -132,6 +145,7 @@ class IlApplianceCardBase extends HTMLElement {
             </div>
             <div class="stats" id="stats"></div>
           </div>
+          <div class="controls" id="controls"></div>
         </div>
       </ha-card>`;
     const card = root.querySelector("ha-card");
@@ -141,6 +155,8 @@ class IlApplianceCardBase extends HTMLElement {
     card.addEventListener("pointerleave", () => clearTimeout(holdTimer));
     card.addEventListener("click", (ev) => {
       if (held) return;
+      const ctl = ev.composedPath().find((el) => el.classList?.contains("ctl"));
+      if (ctl) { if (!ctl.disabled) this.control(ctl.dataset.ctl); return; }
       const tile = ev.composedPath().find((el) => el.classList?.contains("tile"));
       if (tile?.dataset.entity) return this._moreInfo(tile.dataset.entity);
       this._action("tap_action");
@@ -158,9 +174,13 @@ class IlApplianceCardBase extends HTMLElement {
     for (const [k, v] of Object.entries(m.vars || {})) wrap.style.setProperty(k, v);
     root.getElementById("name").textContent = this._config.name || m.name || "";
     root.getElementById("status").textContent = m.status;
+    root.getElementById("badge").classList.toggle("warn", !!m.badge?.warn);
     root.getElementById("badge").innerHTML = m.badge ? `<ha-icon icon="${esc(m.badge.icon)}"></ha-icon>${esc(m.badge.text)}` : "";
     root.getElementById("stats").innerHTML = (m.tiles || []).filter(Boolean).map((t) =>
       `<div class="tile ${t.warn ? "warn" : ""}" ${t.entity ? `data-entity="${esc(t.entity)}"` : ""}><span class="val">${esc(t.val)}</span><span class="lbl"><ha-icon icon="${esc(t.icon)}"></ha-icon>${esc(t.lbl)}</span></div>`).join("");
+    root.getElementById("controls").innerHTML = (m.controls || []).filter(Boolean).map((b) =>
+      `<button class="ctl ${b.on ? "on" : ""} ${b.label ? "" : "icon-only"}" data-ctl="${esc(b.key)}" title="${esc(b.title || b.label || b.key)}" aria-label="${esc(b.title || b.label || b.key)}" ${b.disabled ? "disabled" : ""}><ha-icon icon="${esc(b.icon)}"></ha-icon>${b.label ? `<span>${esc(b.label)}</span>` : ""}</button>`).join("");
+    this.afterRender(root, m);
     const tg = root.getElementById("toggle");
     const swId = this._toggleEntity();
     tg.hidden = !swId || this._config.show_toggle === false;
