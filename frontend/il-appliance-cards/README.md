@@ -56,6 +56,8 @@ Clicking a tile opens more-info for that tile's entity.
 | `power`, `threshold` | Socket power, used as a fallback when the fan entity is unavailable |
 | `light` | Mood light. Its `rgb_color` tints the halo |
 | `remaining`, `problem` | Timer sensor and problem binary sensor |
+| `finish` | `wood` (default, light wood grain) or `white` (ceramic) |
+| `script` | Adds an **Activate aroma** button that runs this script |
 
 ### `il-roomba-card`
 | Option | Description |
@@ -145,6 +147,25 @@ Buttons: play/pause, volume −, volume +. The LEDs wave while playing and turn 
 | `input` | Current-input sensor |
 | `power_on`, `power_off` | Scripts for the **Power on** / **Standby** button. When set, "unavailable" is shown as Standby |
 | `switch` | Optional outlet for the power button |
+
+### `il-ceiling-light-card`
+| Option | Description |
+|---|---|
+| `entity` *(required)* | `light.*`. The diffuser glow and the cone of light follow its colour and brightness |
+| `power` | Optional power sensor |
+
+The power button toggles the light. Use `tap_action: toggle` to make a plain tap toggle it too.
+
+### `il-ceiling-fan-card`
+| Option | Description |
+|---|---|
+| `model` | `nisko` (straight blades, drum light; default) or `curve` (swept blades, cup light) |
+| `entity`, `light` | `fan.*` and `light.*`. Blade speed follows `percentage`. Buttons: Light, Fan, slower, faster |
+| `speed_sensor`, `light_sensor`, `max_level` | Use these instead of `entity`/`light` for RF fans: speed sensor `0`/`off`…`max_level` (default 6), and a light-state sensor (`on`/`off`) |
+| `light_script`, `fan_on_script`, `fan_off_script` | Scripts behind the Light / Fan buttons in sensor mode |
+| `power` | Optional power sensor |
+
+Set either `entity` or `speed_sensor`.
 
 ### `il-laser-printer-card`
 | Option | Description |

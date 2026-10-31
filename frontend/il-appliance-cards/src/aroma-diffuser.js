@@ -35,10 +35,21 @@ class IlAromaDiffuserCard extends IlApplianceCardBase {
     }
   `; }
 
-  get svg() { return `
+  get svg() {
+    const wood = (this._config?.finish || "wood") === "wood";
+    const body = wood
+      ? `<radialGradient id="ad-body" cx=".38" cy=".38" r=".8"><stop offset="0" stop-color="#ecd2a8"/><stop offset=".6" stop-color="#d8b07a"/><stop offset="1" stop-color="#b4864f"/></radialGradient>`
+      : `<radialGradient id="ad-body" cx=".38" cy=".38" r=".75"><stop offset="0" stop-color="#ffffff"/><stop offset=".65" stop-color="#f1efed"/><stop offset="1" stop-color="#cfcbc7"/></radialGradient>`;
+    const grain = wood ? `
+    <g clip-path="url(#ad-clip)" fill="none" stroke="#a87443" stroke-opacity=".38" stroke-width=".9">
+      <path d="M30 70 Q46 64 52 76 Q58 90 80 84 Q92 80 100 86"/><path d="M24 84 Q40 76 50 90 Q60 104 84 96 Q94 92 102 100"/>
+      <path d="M36 60 Q50 58 56 66 Q64 76 86 70"/><path d="M22 100 Q38 94 48 106 Q58 116 90 110"/>
+      <path d="M58 34 Q56 46 62 56 Q70 66 88 64" stroke-opacity=".25"/><path d="M40 112 Q52 104 70 112" stroke-opacity=".3"/>
+    </g>` : "";
+    return `
   <svg viewBox="0 0 120 140" aria-hidden="true">
     <defs>
-      <radialGradient id="ad-body" cx=".38" cy=".38" r=".75"><stop offset="0" stop-color="#ffffff"/><stop offset=".65" stop-color="#f1efed"/><stop offset="1" stop-color="#cfcbc7"/></radialGradient>
+      ${body}
       <radialGradient id="ad-halo" cx=".5" cy=".5" r=".5"><stop offset="0" style="stop-color: var(--glow, #ffb74d); stop-opacity: .55"/><stop offset="1" style="stop-color: var(--glow, #ffb74d); stop-opacity: 0"/></radialGradient>
       <clipPath id="ad-clip"><path d="M56 30 Q55 50 40 62 Q20 76 22 96 Q24 114 60 116 Q96 114 98 96 Q100 76 80 62 Q65 50 64 30 Z"/></clipPath>
     </defs>
@@ -51,6 +62,7 @@ class IlAromaDiffuserCard extends IlApplianceCardBase {
     </g>
     <!-- onion-shaped ceramic body with a narrow spout -->
     <path d="M56 30 Q55 50 40 62 Q20 76 22 96 Q24 114 60 116 Q96 114 98 96 Q100 76 80 62 Q65 50 64 30 Z" fill="url(#ad-body)" stroke="#c4bfba" stroke-width=".8"/>
+    ${grain}
     <ellipse class="inner-glow" cx="60" cy="104" rx="40" ry="12" fill="var(--glow, #ffb74d)" clip-path="url(#ad-clip)"/>
     <ellipse cx="60" cy="30" rx="4" ry="1.4" fill="#d9d5d1" stroke="#c4bfba" stroke-width=".6"/>
     <!-- seam light -->
@@ -63,7 +75,8 @@ class IlAromaDiffuserCard extends IlApplianceCardBase {
     <rect class="btn-mist" x="61" y="96" width="14" height="5" rx="2.5" fill="#f4f2f0" stroke-width="1"/>
     <g font-family="sans-serif" font-size="2.4" font-weight="700" fill="#b0aaa4" text-anchor="middle"><text x="52" y="99.4">LIGHT</text><text x="68" y="99.4">MIST</text></g>
     <rect x="36" y="114" width="6" height="2.5" rx="1" fill="#bdb8b3"/><rect x="78" y="114" width="6" height="2.5" rx="1" fill="#bdb8b3"/>
-  </svg>`; }
+  </svg>`;
+  }
 
   _toggleEntity() { return this._config.switch || this._config.entity; }
 
@@ -93,7 +106,14 @@ class IlAromaDiffuserCard extends IlApplianceCardBase {
         c.light && { icon: "mdi:lightbulb", val: isOn(light) ? "On" : "Off", lbl: "Mood light", entity: c.light },
         c.power && { icon: "mdi:flash", val: watts == null ? "—" : `${fmt(watts, 1)} W`, lbl: "Power", entity: c.power },
       ],
+      controls: [
+        c.script && { key: "activate", icon: "mdi:creation", label: "Activate aroma" },
+      ],
     };
+  }
+
+  control(key) {
+    if (key === "activate" && this._config.script) this._call("script", "turn_on", { entity_id: this._config.script });
   }
 }
 ilRegister("il-aroma-diffuser-card", IlAromaDiffuserCard, "IL – Aroma diffuser",

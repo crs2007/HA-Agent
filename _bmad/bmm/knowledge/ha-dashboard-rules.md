@@ -142,6 +142,9 @@ HACS **skyrotter/ha-appliance-electromenager-cards** (`custom:appliance-<kind>-c
 - `il-office-chair-card` — office (`zigbee_office_chair_contact`) + Ofri (`zigbee_ofri_chair_sensor_pressure`), same mesh-chair drawing, stretch badge after 50 min (office, ofri, sensors) — keep it OUT of 3–4-wide horizontal-stacks (too narrow)
 - `il-tablet-card` — Galaxy Tab A7 Lite kiosk, charger `switch.zigbee_tablet_power_outlet_l2` (Living-Room, replaced glance + picture-elements)
 - `il-nest-mini-card` — 6 Nest Minis on their **Music Assistant** players (`*_speaker` / `*_speaker_2` with `app_id: music_assistant`, not the Cast twins); one per room view + "Speakers" grid at the bottom of Living-Room
+- `il-ceiling-light-card` — round black-trim flush mount: Entrance (`light.entrance_light_safe`), Game (`light.game_room_light_safe`), Living Room (`light.shelly1pmminig3_ecda3bc05444_switch_0`), Kitchen (`light.kitchen_main_light_safe`); tap toggles (Living-Room, Lights, kitchen)
+- `il-ceiling-fan-card` — `model: nisko` for Office + Parents (`fan.*_ceiling_fan_safe` + `light.*_ceiling_fan_light_safe`); `model: curve` for Ofri (`sensor.ofri_fan_speed`/`_light_state` + `script.ofri_*`) and Lenny (`sensor.ceiling_fan_speed`/`_light_state` + `script.lenny_*`). Replaces only the header inside each stack-in-card — the speed chips stay (Lights, office, parents, children)
+- Aroma diffuser is the **wood** onion diffuser (one device: `fan.aroma_diffuser_aroma_diffuser`); Living-Room card replaced "Activate Aroma" and keeps `script.activate_aroma_script` as a button
 - `il-arylic-amp-card` — Arylic A30+ office only (A50+ retired, WiiM took its outlet); Power on / Standby via `script.arylic_a30_power_*`
 
 **Redeploy gap cards:** edit `src/` → `node frontend/il-appliance-cards/build.js` → copy `dist/il-appliance-cards.js` to `\\192.168.68.166\config\www\` → bump `?v=` on the `/local/il-appliance-cards.js` Lovelace resource (WS `lovelace/resources/update`) → hard refresh.

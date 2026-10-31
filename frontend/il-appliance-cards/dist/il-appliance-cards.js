@@ -6,7 +6,7 @@
 /* Visual tokens mirror skyrotter/ha-appliance-electromenager-cards    */
 /* (src/core/style/card.css) so these cards sit next to theirs.        */
 /* ------------------------------------------------------------------ */
-const IL_VERSION = "2026.10.31.3";
+const IL_VERSION = "2026.10.31.5";
 const BAD = ["unavailable", "unknown"];
 
 const BASE_CSS = `
@@ -499,10 +499,21 @@ class IlAromaDiffuserCard extends IlApplianceCardBase {
     }
   `; }
 
-  get svg() { return `
+  get svg() {
+    const wood = (this._config?.finish || "wood") === "wood";
+    const body = wood
+      ? `<radialGradient id="ad-body" cx=".38" cy=".38" r=".8"><stop offset="0" stop-color="#ecd2a8"/><stop offset=".6" stop-color="#d8b07a"/><stop offset="1" stop-color="#b4864f"/></radialGradient>`
+      : `<radialGradient id="ad-body" cx=".38" cy=".38" r=".75"><stop offset="0" stop-color="#ffffff"/><stop offset=".65" stop-color="#f1efed"/><stop offset="1" stop-color="#cfcbc7"/></radialGradient>`;
+    const grain = wood ? `
+    <g clip-path="url(#ad-clip)" fill="none" stroke="#a87443" stroke-opacity=".38" stroke-width=".9">
+      <path d="M30 70 Q46 64 52 76 Q58 90 80 84 Q92 80 100 86"/><path d="M24 84 Q40 76 50 90 Q60 104 84 96 Q94 92 102 100"/>
+      <path d="M36 60 Q50 58 56 66 Q64 76 86 70"/><path d="M22 100 Q38 94 48 106 Q58 116 90 110"/>
+      <path d="M58 34 Q56 46 62 56 Q70 66 88 64" stroke-opacity=".25"/><path d="M40 112 Q52 104 70 112" stroke-opacity=".3"/>
+    </g>` : "";
+    return `
   <svg viewBox="0 0 120 140" aria-hidden="true">
     <defs>
-      <radialGradient id="ad-body" cx=".38" cy=".38" r=".75"><stop offset="0" stop-color="#ffffff"/><stop offset=".65" stop-color="#f1efed"/><stop offset="1" stop-color="#cfcbc7"/></radialGradient>
+      ${body}
       <radialGradient id="ad-halo" cx=".5" cy=".5" r=".5"><stop offset="0" style="stop-color: var(--glow, #ffb74d); stop-opacity: .55"/><stop offset="1" style="stop-color: var(--glow, #ffb74d); stop-opacity: 0"/></radialGradient>
       <clipPath id="ad-clip"><path d="M56 30 Q55 50 40 62 Q20 76 22 96 Q24 114 60 116 Q96 114 98 96 Q100 76 80 62 Q65 50 64 30 Z"/></clipPath>
     </defs>
@@ -515,6 +526,7 @@ class IlAromaDiffuserCard extends IlApplianceCardBase {
     </g>
     <!-- onion-shaped ceramic body with a narrow spout -->
     <path d="M56 30 Q55 50 40 62 Q20 76 22 96 Q24 114 60 116 Q96 114 98 96 Q100 76 80 62 Q65 50 64 30 Z" fill="url(#ad-body)" stroke="#c4bfba" stroke-width=".8"/>
+    ${grain}
     <ellipse class="inner-glow" cx="60" cy="104" rx="40" ry="12" fill="var(--glow, #ffb74d)" clip-path="url(#ad-clip)"/>
     <ellipse cx="60" cy="30" rx="4" ry="1.4" fill="#d9d5d1" stroke="#c4bfba" stroke-width=".6"/>
     <!-- seam light -->
@@ -527,7 +539,8 @@ class IlAromaDiffuserCard extends IlApplianceCardBase {
     <rect class="btn-mist" x="61" y="96" width="14" height="5" rx="2.5" fill="#f4f2f0" stroke-width="1"/>
     <g font-family="sans-serif" font-size="2.4" font-weight="700" fill="#b0aaa4" text-anchor="middle"><text x="52" y="99.4">LIGHT</text><text x="68" y="99.4">MIST</text></g>
     <rect x="36" y="114" width="6" height="2.5" rx="1" fill="#bdb8b3"/><rect x="78" y="114" width="6" height="2.5" rx="1" fill="#bdb8b3"/>
-  </svg>`; }
+  </svg>`;
+  }
 
   _toggleEntity() { return this._config.switch || this._config.entity; }
 
@@ -557,7 +570,14 @@ class IlAromaDiffuserCard extends IlApplianceCardBase {
         c.light && { icon: "mdi:lightbulb", val: isOn(light) ? "On" : "Off", lbl: "Mood light", entity: c.light },
         c.power && { icon: "mdi:flash", val: watts == null ? "—" : `${fmt(watts, 1)} W`, lbl: "Power", entity: c.power },
       ],
+      controls: [
+        c.script && { key: "activate", icon: "mdi:creation", label: "Activate aroma" },
+      ],
     };
+  }
+
+  control(key) {
+    if (key === "activate" && this._config.script) this._call("script", "turn_on", { entity_id: this._config.script });
   }
 }
 ilRegister("il-aroma-diffuser-card", IlAromaDiffuserCard, "IL – Aroma diffuser",
@@ -1809,6 +1829,230 @@ class IlArylicAmpCard extends IlApplianceCardBase {
 }
 ilRegister("il-arylic-amp-card", IlArylicAmpCard, "IL – Arylic amp",
   "Arylic A30+/A50+ box with antennas: the two dot grids on the black face pulse as a VU meter while playing; Power on / Standby via scripts.");
+
+/* ------------------------------------------------------------------ */
+/* Round flush-mount ceiling light with black trim                     */
+/* ------------------------------------------------------------------ */
+class IlCeilingLightCard extends IlApplianceCardBase {
+  static get accent() { return "active"; }
+  static get required() { return ["entity"]; }
+  static getStubConfig() { return { entity: "" }; }
+
+  entities() { return [this._config.entity, this._config.power]; }
+
+  get css() { return `
+    .wrap { --c: var(--appliance-ceiling-light-color, #ffb300); }
+    .lens { fill: #3a3d42; transition: fill .5s; }
+    .lit .lens { fill: url(#cl-lens); }
+    .beam { opacity: 0; transition: opacity .6s; }
+    .lit .beam { opacity: calc(.25 + var(--bri, 1) * .55); }
+    .halo { opacity: 0; transition: opacity .6s; }
+    .lit .halo { opacity: calc(.35 + var(--bri, 1) * .6); animation: il-cl-breathe 5s ease-in-out infinite; }
+    @keyframes il-cl-breathe { 50% { opacity: calc(.25 + var(--bri, 1) * .45); } }
+  `; }
+
+  get svg() { return `
+  <svg viewBox="0 0 120 140" aria-hidden="true">
+    <defs>
+      <radialGradient id="cl-lens" cx=".45" cy=".4" r=".7"><stop offset="0" stop-color="#ffffff"/><stop offset=".7" style="stop-color: var(--lamp, #fff6e0)"/><stop offset="1" style="stop-color: var(--lamp, #ffe9b8)"/></radialGradient>
+      <radialGradient id="cl-halo" cx=".5" cy=".5" r=".5"><stop offset="0" style="stop-color: var(--lamp, #fff3d6); stop-opacity: .9"/><stop offset="1" style="stop-color: var(--lamp, #fff3d6); stop-opacity: 0"/></radialGradient>
+      <linearGradient id="cl-beam" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color: var(--lamp, #fff3d6); stop-opacity: .75"/><stop offset="1" style="stop-color: var(--lamp, #fff3d6); stop-opacity: 0"/></linearGradient>
+      <linearGradient id="cl-trim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b2d30"/><stop offset="1" stop-color="#0e0f10"/></linearGradient>
+    </defs>
+    <!-- ceiling -->
+    <path d="M4 26 H116" stroke="rgba(127,127,127,.35)" stroke-width="1.2"/>
+    <ellipse class="halo" cx="60" cy="40" rx="58" ry="26" fill="url(#cl-halo)"/>
+    <!-- light cone into the room -->
+    <path class="beam" d="M22 52 L2 136 H118 L98 52 Z" fill="url(#cl-beam)"/>
+    <!-- fixture: black drum seen from below -->
+    <path d="M14 36 Q14 26 60 26 Q106 26 106 36 V44 Q106 56 60 56 Q14 56 14 44 Z" fill="url(#cl-trim)"/>
+    <ellipse cx="60" cy="44" rx="46" ry="12" fill="#1a1b1d"/>
+    <ellipse class="lens" cx="60" cy="44.5" rx="42" ry="10.4"/>
+    <ellipse cx="52" cy="41.5" rx="22" ry="4" fill="#ffffff" opacity=".18"/>
+  </svg>`; }
+
+  _toggleEntity() { return this._config.entity; }
+
+  model() {
+    const c = this._config;
+    const l = this._st("entity");
+    const unavailable = !l || BAD.includes(l.state);
+    const on = isOn(l);
+    const a = l?.attributes || {};
+    const bri = Number(a.brightness);
+    const pct = Number.isFinite(bri) ? Math.round(bri / 2.55) : null;
+    const rgb = Array.isArray(a.rgb_color) ? a.rgb_color : a.color_temp_kelvin ? kelvinToRgb(a.color_temp_kelvin) : [255, 243, 214];
+    const watts = num(this._st("power"));
+    return {
+      name: "Ceiling Light",
+      active: on, unavailable,
+      cls: [on ? "lit" : ""],
+      vars: { "--lamp": `rgb(${rgb.join(",")})`, "--bri": pct == null ? "1" : (pct / 100).toFixed(2) },
+      status: unavailable ? "Unavailable" : on ? `On${pct != null ? ` · ${pct}%` : ""}` : "Off",
+      tiles: [
+        { icon: "mdi:history", val: since(l), lbl: on ? "On for" : "Off for", entity: c.entity },
+        c.power && { icon: "mdi:flash", val: watts == null ? "—" : `${fmt(watts, 1)} W`, lbl: "Power", entity: c.power },
+      ],
+    };
+  }
+}
+ilRegister("il-ceiling-light-card", IlCeilingLightCard, "IL – Round ceiling light",
+  "Flush-mount round ceiling light with black trim: the diffuser glows and casts a cone of light in the lamp's colour.");
+
+/* ------------------------------------------------------------------ */
+/* Ceiling fan with light: Nisko (straight blades, drum light) or      */
+/* curved-blade model (cup light). Works with fan/light entities or    */
+/* with RF speed / light-state sensors + scripts.                      */
+/* ------------------------------------------------------------------ */
+const IL_FAN_BLADES = {
+  nisko: `<path d="M10 -6 L62 -7 Q66 -6 66 -2 L66 2 Q66 6 62 7 L10 6 Z"/>`,
+  curve: `<path d="M8 -5 Q30 -16 64 -10 Q68 -9 66 -5 Q40 4 10 6 Z"/>`,
+};
+const IL_FAN_BODY = {
+  nisko: `
+    <rect x="49" y="36" width="22" height="12" rx="3" fill="url(#cf-white)"/>
+    <rect x="49" y="42" width="22" height="1" fill="#c9a96e"/>
+    <path class="lens" d="M49 48 H71 Q71 53 60 53 Q49 53 49 48 Z"/>`,
+  curve: `
+    <path d="M51 36 H69 L67 49 Q66 51 60 51 Q54 51 53 49 Z" fill="url(#cf-white)"/>
+    <path class="lens" d="M53 49 Q53 56 60 56 Q67 56 67 49 Q66 51 60 51 Q54 51 53 49 Z"/>`,
+};
+
+class IlCeilingFanCard extends IlApplianceCardBase {
+  static get accent() { return "cold"; }
+  static get required() { return []; }
+  static getStubConfig() { return { entity: "", light: "", model: "nisko" }; }
+
+  setConfig(config) {
+    if (!config?.entity && !config?.speed_sensor) throw new Error("Set either entity (fan.*) or speed_sensor");
+    super.setConfig(config);
+  }
+
+  entities() {
+    const c = this._config;
+    return [c.entity, c.light, c.speed_sensor, c.light_sensor, c.power];
+  }
+
+  get css() { return `
+    .rotor { transform-box: fill-box; transform-origin: 50% 50%; }
+    .spinning .rotor { animation: il-cf-spin var(--spin, 1s) linear infinite; }
+    .blades { fill: #e6e9ec; stroke: #8f969d; stroke-width: 1.4; }
+    .spinning .blades { opacity: .55; }
+    .disc { opacity: 0; }
+    .spinning .disc { opacity: .35; }
+    .lens { fill: #d6d9dc; transition: fill .5s; }
+    .lit .lens { fill: #fff6dc; filter: drop-shadow(0 0 4px #ffe082); }
+    .beam { opacity: 0; transition: opacity .6s; }
+    .lit .beam { opacity: .55; }
+    .air path { opacity: 0; }
+    .spinning .air path { animation: il-cf-air 1.8s ease-out infinite; }
+    .spinning .air path:nth-child(2) { animation-delay: .6s; }
+    .spinning .air path:nth-child(3) { animation-delay: 1.2s; }
+    @keyframes il-cf-spin { to { transform: rotate(360deg); } }
+    @keyframes il-cf-air { 0% { opacity: 0; transform: translateY(0); } 30% { opacity: .55; } 100% { opacity: 0; transform: translateY(14px); } }
+  `; }
+
+  get svg() {
+    const model = this._config?.model === "curve" ? "curve" : "nisko";
+    const blade = IL_FAN_BLADES[model];
+    return `
+  <svg viewBox="0 0 120 140" aria-hidden="true">
+    <defs>
+      <linearGradient id="cf-white" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b9bec3"/><stop offset=".4" stop-color="#f7f8f9"/><stop offset="1" stop-color="#a9afb5"/></linearGradient>
+      <linearGradient id="cf-beam" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe9a8" stop-opacity=".8"/><stop offset="1" stop-color="#ffe9a8" stop-opacity="0"/></linearGradient>
+    </defs>
+    <path d="M4 10 H116" stroke="rgba(127,127,127,.35)" stroke-width="1.2"/>
+    <path class="beam" d="M50 54 L22 136 H98 L70 54 Z" fill="url(#cf-beam)"/>
+    <!-- canopy + downrod -->
+    <path d="M51 10 H69 Q69 17 60 17 Q51 17 51 10 Z" fill="url(#cf-white)"/>
+    <rect x="58.2" y="16" width="3.6" height="22" fill="url(#cf-white)"/>
+    <!-- rotor in perspective (blade plane tilted) -->
+    <g transform="translate(60 40) scale(1 .28)">
+      <ellipse class="disc" cx="0" cy="0" rx="66" ry="66" fill="#c9ced3"/>
+      <g class="rotor"><circle cx="0" cy="0" r="68" fill="none"/><g class="blades">
+        <g>${blade}</g><g transform="rotate(120)">${blade}</g><g transform="rotate(240)">${blade}</g>
+      </g></g>
+    </g>
+    ${IL_FAN_BODY[model]}
+    <!-- air flow -->
+    <g class="air" stroke="var(--c)" stroke-width="1.3" fill="none" stroke-linecap="round">
+      <path d="M24 70 q3 4 0 8"/><path d="M96 70 q-3 4 0 8"/><path d="M60 80 q3 4 0 8"/>
+    </g>
+  </svg>`;
+  }
+
+  _toggleEntity() { return null; }
+
+  _levels() {
+    const c = this._config;
+    if (c.entity) {
+      const f = this._st("entity");
+      const on = isOn(f);
+      const pct = Number(f?.attributes?.percentage);
+      const frac = on ? (Number.isFinite(pct) && pct > 0 ? pct / 100 : .5) : 0;
+      const step = Number(f?.attributes?.percentage_step) || 33.33;
+      return { on, frac, label: on ? (Number.isFinite(pct) ? `Level ${Math.max(1, Math.round(pct / step))}` : "On") : "Off", unavailable: !f || BAD.includes(f.state) };
+    }
+    const s = this._st("speed_sensor");
+    const raw = String(s?.state ?? "unavailable").toLowerCase();
+    const lvl = Number(raw);
+    const max = c.max_level || 6;
+    const on = Number.isFinite(lvl) ? lvl > 0 : !["off", ...BAD].includes(raw);
+    return { on, frac: on ? Math.min(1, (Number.isFinite(lvl) ? lvl : max / 2) / max) : 0, label: on ? `Level ${raw}` : "Off", unavailable: !s || BAD.includes(raw) };
+  }
+
+  _lightOn() {
+    const c = this._config;
+    if (c.light) return isOn(this._st("light"));
+    return String(this._st("light_sensor")?.state ?? "").toLowerCase() === "on";
+  }
+
+  model() {
+    const c = this._config;
+    const fan = this._levels();
+    const lit = this._lightOn();
+    const watts = num(this._st("power"));
+    const spin = fan.on ? Math.max(.28, 1.6 - 1.3 * fan.frac) : 1;
+    const hasLight = !!(c.light || c.light_sensor || c.light_script);
+    const hasFanCtl = !!(c.entity || c.fan_on_script || c.fan_off_script);
+    return {
+      name: "Ceiling Fan",
+      active: fan.on || lit, unavailable: fan.unavailable,
+      cls: [fan.on ? "spinning" : "", lit ? "lit" : ""],
+      vars: { "--spin": `${spin.toFixed(2)}s` },
+      status: fan.unavailable ? "Unavailable" : [fan.on ? `Fan ${fan.label.toLowerCase()}` : "Fan off", hasLight ? (lit ? "light on" : "light off") : ""].filter(Boolean).join(" · "),
+      tiles: [
+        { icon: "mdi:fan", val: fan.label, lbl: "Fan", entity: c.entity || c.speed_sensor },
+        hasLight && { icon: "mdi:lightbulb", val: lit ? "On" : "Off", lbl: "Light", entity: c.light || c.light_sensor },
+        c.power && { icon: "mdi:flash", val: watts == null ? "—" : `${fmt(watts, 1)} W`, lbl: "Power", entity: c.power },
+      ],
+      controls: [
+        hasLight && { key: "light", icon: "mdi:lightbulb", label: "Light", on: lit },
+        hasFanCtl && { key: "fan", icon: "mdi:fan", label: "Fan", on: fan.on },
+        c.entity && { key: "slower", icon: "mdi:fan-minus", title: "Slower", disabled: !fan.on },
+        c.entity && { key: "faster", icon: "mdi:fan-plus", title: "Faster" },
+      ],
+    };
+  }
+
+  control(key) {
+    const c = this._config;
+    const fanOn = this._levels().on;
+    if (key === "light") {
+      if (c.light) return this._call("light", "toggle", { entity_id: c.light });
+      if (c.light_script) return this._call("script", "turn_on", { entity_id: c.light_script });
+    }
+    if (key === "fan") {
+      if (c.entity) return this._call("fan", "toggle", { entity_id: c.entity });
+      const s = fanOn ? c.fan_off_script : c.fan_on_script;
+      if (s) return this._call("script", "turn_on", { entity_id: s });
+    }
+    if (key === "slower" && c.entity) return this._call("fan", "decrease_speed", { entity_id: c.entity });
+    if (key === "faster" && c.entity) return this._call("fan", fanOn ? "increase_speed" : "turn_on", { entity_id: c.entity });
+  }
+}
+ilRegister("il-ceiling-fan-card", IlCeilingFanCard, "IL – Ceiling fan with light",
+  "Nisko-style (straight blades, drum light) or curved-blade ceiling fan: blades spin in perspective at the real speed, light glows; fan/light entities or RF sensors + scripts.");
 
 /* ------------------------------------------------------------------ */
 /* Card picker registration                                            */
