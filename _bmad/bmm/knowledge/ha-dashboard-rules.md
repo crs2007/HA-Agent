@@ -111,6 +111,28 @@ The person-tracker-card supports multiple visual themes:
 
 Use person-tracker-card for family member displays. It auto-detects companion app sensors (battery, activity, WiFi/mobile connection, distance). Supports Waze/Google Routes integration for travel time.
 
+## Animated Appliance Cards (since 2026-10-31)
+HACS **skyrotter/ha-appliance-electromenager-cards** (`custom:appliance-<kind>-card`, 79 kinds, English UI). Preferred card for any physical appliance. In use on `dashboard-mushroom`:
+
+| Device | Card | Views |
+|---|---|---|
+| Roombas Moses / Aharon | `appliance-robot-vacuum-solo-card` (`entity_battery`, `show_area: false`) | Living-Room |
+| Washing machine (Tasmota plug) | `appliance-washer-card` (`entity: binary_sensor.washing_machine_operating`, `switch`, `power`, `energy`, `confirm_off`) | Switches, sensors |
+| Stove (`switch.stove_safe`, no power sensor) | `appliance-hob-card` with `tap_action: toggle` | kitchen, Switches |
+| Freezer (Zigbee temp) | `appliance-drawer-freezer-card` | kitchen |
+| Shelly rollers ×6 | `appliance-roller-shutter-card` (`entity_power`, `travel_time: 20`, explicit `name` — unnamed falls back to "Roller shutter") | roller-shutters + room views |
+| Office / Parents ceiling fans | `appliance-ceiling-fan-card` (`*_safe` fan + light) inside the existing stack-in-card, speed chips kept | Lights, office, parents |
+| Office floor fan | `appliance-fan-card` (power + socket switch) | Switches, office |
+| HOME-LAB node | `appliance-server-rack-card` (`binary_sensor.node_home_lab_status`) | proxmox |
+
+**Gaps filled locally — `il-appliance-cards`** (source `frontend/il-appliance-cards/`, same visual tokens as the library):
+- `il-shabbat-plate-card` — Shabbat plate (Shelly kitchen Shabbat outlet), Hebcal in/out, Shabbat-mode badge (kitchen)
+- `il-solar-boiler-card` — dud shemesh, `switch.boiler_safe` electric boost + morning-boost schedule + sun (Switches)
+- `il-aroma-diffuser-card` — mist follows preset, mood-light halo, socket switch (Switches)
+- `il-laser-printer-card` — Brother HL-L2350DW status/toner/jam/paper (sensors)
+
+**Redeploy gap cards:** edit `src/` → `node frontend/il-appliance-cards/build.js` → copy `dist/il-appliance-cards.js` to `\\192.168.68.166\config\www\` → bump `?v=` on the `/local/il-appliance-cards.js` Lovelace resource (WS `lovelace/resources/update`) → hard refresh.
+
 ## Known Quirks
 1. **mushroom `secondary_info`**: Only predefined values, NOT Jinja2 — use `mushroom-template-card` for custom templating
 2. **advanced-camera-card**: Initialization issues in `stack-in-card` — use `card_wide: true` or `picture-entity`
