@@ -41,27 +41,27 @@ ha-card {
 }
 ```
 - For `mushroom-template-card` nav buttons: add via `card_mod.style`
-- For `button-card` room cards: add via `styles.card` array properties + slightly tinted background gradient (e.g., `rgba(R, G, B, 0.08)` matching the card's theme color)
+- For `button-card` cards: add via `styles.card` array properties + slightly tinted background gradient (e.g., `rgba(R, G, B, 0.08)` matching the card's theme color)
 - Person-tracker-card: uses `layout: "glass"` with `card_background: "rgba(255, 255, 255, 0.08)"` and `card_border_radius: "16px"`
 - Front door card: glass backdrop with conditional border color based on lock state
 
 ## New Rooms Design Card Pattern
-The 4 room cards (Living Room, Kitchen, Office, Entrance) use `custom:button-card` with:
-- **Layout:** 3-row grid: `"n btn" / "s btn" / "i btn"` — name+state on left, chips on right
-- **Gradient orb:** `img_cell` 160x140px, position absolute bottom-left, `border-radius: 500px`, themed gradient, `opacity: 0.95`
-- **Icon:** 60px white, animated when entity is on (rock/bounce/spin/pulse)
-- **Chips:** `mushroom-chips-card` in `custom_fields.btn`, 2-column grid layout, each chip has `icon_color` template + glow animation
-- **Sizing:** `min-height: 230px` on all cards for consistent height regardless of chip count
-- **Glass:** `backdrop-filter`, border, box-shadow, border-radius: 16px in `styles.card`
-- **Glow animations:** Each chip color has a matching `@keyframes glow-{color}` in `extra_styles`
+Since 2026-11-01 all 6 room cards (Living Room, Kitchen, Office, Entrance, Bedroom, Warehouse) are `custom:area-control-card` — Sharon's own card (github.com/crs2007/area-control-card, HACS, local clone `E:\GitHub\area-control-card`). Section = `mushroom-title-card` + one `grid` (`columns: 2`, `square: false`) on `dashboard-mushroom` view 0.
+- **Per card:** `area`, `name`, `color_preset`, `room_type`, `presence_entity` (string or list), `navigation_path`, `hold_action: more-info`, `entities` (max 8 chips).
+- **Visual:** animated room scene via `room_type` (`living`, `kitchen`, `office`, `bedroom`, `bathroom`, `kids`, `dining`, `outdoor`). Rooms with no matching scene use `room_type: none` + `card_icon`. Don't set `card_icon` on a room that has a scene — it wins over the scene.
+- **Chips:** default tap toggles the entity. For script-driven devices add a per-chip `tap_action` (card ≥ 2026.11.01.2), e.g. rollers → `perform-action script.toggle_room_roller_covers_2` with `{room, below_position, above_position}`, TVs → `script.<room>_tv_on`. Non-toggleable entities (`binary_sensor`, `lock`) → `tap_action: {action: more-info}`. The chip still glows from the entity's own state.
+- **Chip colors** are per domain (light amber, fan cyan, media purple, cover teal, lock green) — no card_mod / keyframes needed.
+- **GUI editor caveat:** `tap_action` on chips is YAML-only; changing the Area in the GUI editor clears the entity list.
 
-### Room Card Color Themes
-| Room | Gradient | Name Color | Glow Colors |
-|------|----------|------------|-------------|
-| Living Room | `#FFC47E → #FFD9A0` (amber) | `#FFC47E` | cyan, orange, green |
-| Kitchen | `#FF6F00 → #FF8F00` (deep orange) | `#FF6F00` | yellow-orange, peach, coral, deep-orange |
-| Office | `#0764fa → #4A90E2` (blue) | `#0764fa` | cyan, orange |
-| Entrance | `#d97cf2 → #E8A0F8` (purple) | `#d97cf2` | purple, green |
+### Room Card Color Presets
+| Room | color_preset | room_type | Presence |
+|------|--------------|-----------|----------|
+| Living Room | amber | living | `binary_sensor.person_detection` |
+| Kitchen | sunset | kitchen | `binary_sensor.zigbee_kitchen_presence_sensor_presence` |
+| Office | ocean | office | `binary_sensor.office_sensors` |
+| Entrance | lavender | none + `mdi:door-open` | hallway presence + outdoor hallway motion group |
+| Bedroom | forest | bedroom | `binary_sensor.zigbee_closet_motion_sensor_motion_occupancy` |
+| Warehouse | slate | none + `mdi:tools` | `binary_sensor.zigbee_wearhouse_presence_sensor_presence` |
 
 ## Non-Admin Navigation Pattern
 Non-admin users (kiosk mode) have no tab bar. Navigation is via:
@@ -80,6 +80,7 @@ Non-admin users (kiosk mode) have no tab bar. Navigation is via:
 
 ### Primary Cards
 - **Mushroom Cards**: entity, template, chips, title, light, climate, cover, fan, media-player, alarm, lock, number, select, update
+- **area-control-card**: Room cards (New Rooms Design) — area chips, animated room scenes, presence; Sharon's own card
 - **button-card**: Custom templates, conditional styling, multi-action
 - **bubble-card**: Navigation and quick access
 
