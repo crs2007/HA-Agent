@@ -4,7 +4,7 @@ log:
 
 runner:
   file: /data/.runner          # registration state (persisted in ./runner-data)
-  capacity: 1                  # 2-core LXC: one job at a time
+  capacity: 2                  # 4-core / 6 GB LXC (resized 2026-10-29): two jobs at once
   timeout: 1h
   fetch_timeout: 5s
   fetch_interval: 2s

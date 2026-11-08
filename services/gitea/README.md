@@ -1,13 +1,13 @@
 # Gitea (self-hosted Git forge)
 
-**Runs on:** LXC 106 (`gitea`, **192.168.68.11**) on `HOME-LAB`. Debian 13, unprivileged, `nesting=1`, 2 cores, 2 GB RAM, 32 GB rootfs.
+**Runs on:** LXC 106 (`gitea`, **192.168.68.11**) on `HOME-LAB`. Debian 13, unprivileged, `nesting=1`, 4 cores, 6 GB RAM, 96 GB rootfs (resized 2026-10-29 for CI load).
 
 | | |
 |---|---|
 | Web | http://192.168.68.11:3000 |
 | SSH clone | `ssh://git@192.168.68.11:2222/<owner>/<repo>.git` |
 | Admin | `sharon`, password = `GITEA_PASSWORD` in repo-root `.env` |
-| Versions | Gitea **1.27.3**, act_runner **0.6.1** (pinned in `.env`) |
+| Versions | Gitea **28.3.0** (upgraded from 1.27.3 on 2026-11-08), act_runner **0.6.1** (pinned in `.env`) |
 | Data | `/opt/gitea/data` (SQLite + repos + LFS) |
 | Backups | daily `gitea dump` at 03:30 → `/opt/gitea/data/backups` (last 7) + Google Drive `Backups/gitea` via rclone (30 days) |
 
@@ -19,7 +19,7 @@ Knowledge base: [`_bmad/bmm/knowledge/gitea-infrastructure.md`](../../_bmad/bmm/
 |---|---|
 | `docker-compose.yml` | `gitea` + `runner` (act_runner, `runner` profile) |
 | `env.example` | Copied to `/opt/gitea/.env` on first run |
-| `runner-config.yaml` | act_runner labels (`ubuntu-latest` → `catthehacker/ubuntu:act-latest`), capacity 1 |
+| `runner-config.yaml` | act_runner labels (`ubuntu-latest` → `catthehacker/ubuntu:act-latest`), capacity 2 |
 | `bootstrap.sh` | Idempotent installer: Docker → Gitea → admin → runner token → runner → backup cron |
 | `deploy.ps1` | Windows-side wrapper: scp → `pct push` → run `bootstrap.sh` with the `.env` admin password |
 
@@ -74,7 +74,10 @@ Notes:
 2. Read the Gitea release notes for breaking changes (skip no minor versions blindly).
 3. In the LXC: edit `GITEA_VERSION` / `ACT_RUNNER_VERSION` in `/opt/gitea/.env`, then
    `cd /opt/gitea && docker compose --profile runner pull && docker compose --profile runner up -d`
-4. Verify `curl http://192.168.68.11:3000/api/v1/version`.
+4. Verify with admin credentials (the API needs sign-in since `REQUIRE_SIGNIN_VIEW=true`):
+   `curl -u sharon:<GITEA_PASSWORD> http://192.168.68.11:3000/api/v1/version`, and `/api/healthz` (no auth).
+
+> **Runner rename:** `act_runner` 0.6.x was succeeded by **Gitea Runner** (`gitea/runner` image, `gitea-runner` binary, versions 1.0 → 5.0). We are still on `act_runner` 0.6.1; it works with Gitea 28.3.0 (runner online, verified 2026-11-08). Moving to `gitea/runner:5.x` needs Git ≥ 2.34.1, `runs-on` on every job, and `${NAME}` escaping (`$${`) in the config; see the 5.0.0 release notes.
 
 ## Optional
 

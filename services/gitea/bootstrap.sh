@@ -11,6 +11,7 @@
 #   4. Creates admin user 'sharon' (random password, must change on first login) if absent
 #   5. Generates a runner registration token into .env and starts act_runner
 #   6. Installs daily `gitea dump` cron (keeps last 7 locally, 30 days on Google Drive)
+#   7. Installs weekly (Sun 04:15) filtered Docker prune cron for CI cache/images
 set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -93,7 +94,9 @@ if ! grep -qE '^GITEA_RUNNER_REGISTRATION_TOKEN=.+' .env; then
   sed -i "s|^GITEA_RUNNER_REGISTRATION_TOKEN=.*|GITEA_RUNNER_REGISTRATION_TOKEN=${token}|" .env
 fi
 log "Starting act_runner"
-docker compose --profile runner up -d runner
+# --force-recreate: compose won't notice runner-config.yaml changes, and `install` swaps the
+# file's inode so the old bind mount would keep serving the stale config
+docker compose --profile runner up -d --force-recreate runner
 
 # --- 6. Backups ------------------------------------------------------------
 log "Installing daily gitea dump cron (+ rclone for off-box copy)"
@@ -122,6 +125,22 @@ EOF
 chmod 0755 /usr/local/sbin/gitea-dump.sh
 install -d -o 1000 -g 1000 "${APP_DIR}/data/backups"
 echo "30 3 * * * root /usr/local/sbin/gitea-dump.sh >> /var/log/gitea-dump.log 2>&1" > /etc/cron.d/gitea-dump
+
+# --- 7. CI disk hygiene ----------------------------------------------------
+# CI image builds fill the Docker cache. Weekly filtered prune keeps a warm build cache
+# (full `system prune -af` would make every next build cold). Never touches volumes.
+log "Installing weekly Docker prune cron"
+cat > /usr/local/sbin/docker-ci-prune.sh <<'EOF'
+#!/usr/bin/env bash
+set -uo pipefail
+echo "$(date -Is) before: $(df -h / | awk 'NR==2 {print $5" used, "$4" free"}')"
+docker container prune -f --filter until=24h
+docker image prune -af --filter until=72h
+docker builder prune -f --filter until=168h --keep-storage 15GB
+echo "$(date -Is) after:  $(df -h / | awk 'NR==2 {print $5" used, "$4" free"}')"
+EOF
+chmod 0755 /usr/local/sbin/docker-ci-prune.sh
+echo "15 4 * * 0 root /usr/local/sbin/docker-ci-prune.sh >> /var/log/docker-ci-prune.log 2>&1" > /etc/cron.d/docker-ci-prune
 
 log "Done."
 docker compose --profile runner ps

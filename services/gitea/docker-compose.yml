@@ -4,7 +4,7 @@
 
 services:
   gitea:
-    image: gitea/gitea:${GITEA_VERSION:-1.27.3}
+    image: gitea/gitea:${GITEA_VERSION:-28.3.0}
     container_name: gitea
     restart: unless-stopped
     environment:

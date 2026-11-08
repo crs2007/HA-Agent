@@ -1,6 +1,6 @@
 # Gitea Infrastructure — Knowledge Base
 
-> **Status:** LXC 106 created 2026-09-27 (running, IP 192.168.68.11). Gitea stack **pending first bootstrap run**. Update this line to "Verified live <date>" once the verification checklist below passes.
+> **Status:** Verified live 2026-11-08 — Gitea upgraded 1.27.3 → **28.3.0** (snapshot `pre-gitea-28-3-0-20261108`); healthz passes, runner `gitea-lxc106` online, `sharon/Home-Assistant_Config` reachable. A CI workflow run on 28.x has not been exercised yet.
 
 Self-hosted Git forge, intended to replace GitHub. **Phase 1 (this doc) = hosting only.** Repos, agents, checklists, hermes and the orchestrator still use GitHub (`gh` CLI / GitHub MCP) until the Phase 2 cutover.
 
@@ -12,11 +12,11 @@ Self-hosted Git forge, intended to replace GitHub. **Phase 1 (this doc) = hostin
 | SSH | `ssh://git@192.168.68.11:2222/<owner>/<repo>.git` |
 | Container | LXC **106**, hostname `gitea`, node `HOME-LAB` |
 | Autostart | `onboot=1` |
-| Resources | 2 cores, 2048 MB RAM, 512 MB swap |
-| Disk | `local-lvm`, **32 GB** rootfs |
+| Resources | 4 cores, 6144 MB RAM, 1024 MB swap (resized 2026-10-29 for CI; snapshot `pre-ci-resize-20261029`) |
+| Disk | `local-lvm`, **96 GB** rootfs |
 | Host OS | Debian 13 (trixie), unprivileged, `nesting=1` |
 | Install method | Docker Compose at `/opt/gitea/` (source: `services/gitea/` in this repo) |
-| Versions | Gitea **1.27.3**, act_runner **0.6.1** (pinned in `/opt/gitea/.env`) |
+| Versions | Gitea **28.3.0**, act_runner **0.6.1** (pinned in `/opt/gitea/.env`) |
 | Database | SQLite, inside `/opt/gitea/data/gitea/gitea.db` |
 | Admin user | `sharon`, password = `GITEA_PASSWORD` in repo-root `.env` |
 | MAC | `BC:24:11:45:DE:BF` (DHCP; reservation recommended) |
@@ -26,7 +26,7 @@ Self-hosted Git forge, intended to replace GitHub. **Phase 1 (this doc) = hostin
 
 | Container | Image | Ports |
 |---|---|---|
-| `gitea` | `gitea/gitea:1.27.3` | 3000 (HTTP), 2222→22 (SSH) |
+| `gitea` | `gitea/gitea:28.3.0` | 3000 (HTTP), 2222→22 (SSH) |
 | `gitea-runner` | `gitea/act_runner:0.6.1` | none; uses the host Docker socket |
 
 Key settings are set through `GITEA__section__KEY` env vars in `docker-compose.yml`, not by hand-editing `app.ini`:
@@ -46,7 +46,7 @@ Key settings are set through `GITEA__section__KEY` env vars in `docker-compose.y
 - **Daily:** `/etc/cron.d/gitea-dump` runs `/usr/local/sbin/gitea-dump.sh` every day at 03:30. It writes to `/opt/gitea/data/backups/gitea-dump-*.zip`, keeps the last 7, and logs to `/var/log/gitea-dump.log`.
 - **Off-box copy (Google Drive):** after each dump, the same script runs `rclone copy` of the newest zip to `gdrive:Backups/gitea` and prunes files there older than 30 days.
   - The remote name `gdrive` uses `scope=drive.file`, so rclone only sees the files it created. Its config is in `/root/.config/rclone/rclone.conf` inside the LXC.
-  - If the remote isn't configured, the script only writes the local dump and logs "not configured".
+  - If the remote isn't configured, the script only writes the local dump and logs "not configured". **As of 2026-11-08 the `gdrive` remote is NOT configured**, so only the local dumps (last 7) and Proxmox snapshots exist.
   - One-time OAuth setup: run `rclone authorize` on the PC; steps are in `services/gitea/README.md` → "Google Drive backup".
   - Dumps are **unencrypted** on Drive. An optional rclone `crypt` remote can be set via `GITEA_BACKUP_REMOTE`.
 - **Snapshots:** take an LVM-thin snapshot before every upgrade, using `create_snapshot vm_type=lxc`.
@@ -64,9 +64,15 @@ Key settings are set through `GITEA__section__KEY` env vars in `docker-compose.y
 mcp__proxmox__get_containers                       → 106 gitea RUNNING
 mcp__proxmox__get_container_ip node=HOME-LAB vmid=106 → 192.168.68.11
 curl http://192.168.68.11:3000/api/healthz          → {"status":"pass",...}
-curl http://192.168.68.11:3000/api/v1/version       → {"version":"1.27.3"}
+curl -u sharon:<pw> http://192.168.68.11:3000/api/v1/version → {"version":"28.3.0"}  (needs sign-in)
 GET /api/v1/admin/runners (admin token)            → runner gitea-lxc106 online
 ```
+
+## Upgrade notes (1.27.3 → 28.x)
+
+- 28.0 breaking changes reviewed: `[server] DOMAIN` is ignored (domain comes from `ROOT_URL`, which we set); registration off by default (we disable it already); completed Actions runs expire after 400 days (`[actions] RUN_RETENTION_DAYS=0` keeps all); stricter workflow `if:`/`fail-fast`; new egress rules for migrations/mirrors/webhooks (matters for the Phase 2 push-mirror to GitHub); Git ≥ 2.25 (bundled in the image).
+- `act_runner` was renamed **Gitea Runner** (`gitea/runner`, `gitea-runner`, v1.0 → 5.0). We deliberately stayed on `act_runner` 0.6.1, which works with 28.3.0. Migrate later via the 5.0.0 notes (Git ≥ 2.34.1, `runs-on` required, `$${` escaping).
+- The official CLI is now `gt` (needs Gitea 28+); relevant to the Phase 2 `gh` swap, alongside `tea` / `gitea-mcp`.
 
 ## Rollback
 
