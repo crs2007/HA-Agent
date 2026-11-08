@@ -1,6 +1,6 @@
 # Immich Infrastructure — Knowledge Base
 
-> **Status:** Verified live 2026-07-18, including in-container inspection. All facts below are confirmed.
+> **Status:** Version/library facts verified live 2026-11-08 (upgraded to v3.3.6). In-container details (compose layout, hwaccel) last inspected 2026-07-18.
 
 ## Quick reference
 
@@ -13,8 +13,8 @@
 | Disk | `local-lvm:vm-105-disk-0`, **640 GB** rootfs |
 | Host OS | **Ubuntu 24.04 LTS (Noble Numbat)** |
 | **Install method** | **Docker Compose** at `/opt/immich/` — *not* a community-scripts native install |
-| Immich version | **v2.7.5** as of 2026-07-18 |
-| Library size | 61,059 images + 1,487 videos = **62,546 assets** |
+| Immich version | **v3.3.6** as of 2026-11-08 (pinned in `.env`) |
+| Library size | 61,755 images + 1,504 videos = **63,259 assets** (2026-11-08) |
 | Photo storage | `/opt/immich/photos` (`UPLOAD_LOCATION`) |
 | DB storage | `/opt/immich/postgres` (`DB_DATA_LOCATION`) |
 | Timezone | `Asia/Jerusalem` |
@@ -25,22 +25,36 @@ Files live in `/opt/immich/`: `docker-compose.yml`, `.env`, `hwaccel.transcoding
 
 ⚠️ **A previous session guessed "community-scripts native install" from the LXC config (`ostype=ubuntu`, `/dev/dri` GID passthrough, `nesting=1`) and was wrong.** Those signals are ambiguous. It is Docker. Do not re-derive this from LXC config — it is written down here.
 
-Four containers (all healthy, pulled ~2026-05-01):
+Four containers (as of 2026-11-08):
 
 | Container | Image |
 |---|---|
-| `immich_server` | `ghcr.io/immich-app/immich-server:release` |
-| `immich_machine_learning` | `ghcr.io/immich-app/immich-machine-learning:release` |
-| `immich_postgres` | `tensorchord/pgvecto-rs:pg14-v0.2.0` ← **legacy pgvecto.rs, pg14** |
+| `immich_server` | `ghcr.io/immich-app/immich-server:v3.3.6` |
+| `immich_machine_learning` | `ghcr.io/immich-app/immich-machine-learning:v3.3.6` |
+| `immich_postgres` | `ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0` (VectorChord, migrated 2026-07-18) |
 | `immich_redis` | `redis:6.2-alpine` |
 
 Only `immich_server` publishes a host port (`2283`). Postgres is internal to the Docker network only.
 
 `.env` keys: `IMMICH_VERSION`, `UPLOAD_LOCATION`, `DB_DATA_LOCATION`, `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE_NAME`, `IMMICH_PORT`, `TZ`. (Credentials intentionally not recorded here — read them from `/opt/immich/.env`.)
 
-### ⚠️ `IMMICH_VERSION=release` — floating tag hazard
+### `IMMICH_VERSION` is pinned (was a floating `release` tag)
 
-`.env` currently sets `IMMICH_VERSION=release`, an unpinned tag that always resolves to the newest release. **Any `docker compose pull` will jump straight to the latest major version** — currently v3.0.3 — performing a major upgrade and an irreversible DB migration with no warning. Pin it to an explicit version (`v2.7.5`, `v3.0.3`, …) so upgrades are deliberate.
+`.env` originally used `IMMICH_VERSION=release`, which jumps to the newest major on any `docker compose pull` (irreversible DB migrations). It is now pinned (`v3.3.6`). **Keep it pinned** — bump it deliberately per upgrade.
+
+### Upgrade procedure (routine minor/patch)
+
+1. `create_snapshot` on LXC 105 (`pre-immich-X-Y-Z`).
+2. In the LXC shell: `cd /opt/immich`, `sed -i 's/^IMMICH_VERSION=.*/IMMICH_VERSION=vX.Y.Z/' .env`.
+3. Pull **one service at a time** — ghcr.io rate-limits parallel layer pulls (`error from registry: retry-after … allowed: 44000/minute`, hit twice on 2026-11-08). Rerun on error; layers resume from cache:
+   ```sh
+   export COMPOSE_PARALLEL_LIMIT=1
+   docker compose pull immich-server
+   docker compose pull immich-machine-learning
+   docker compose up -d
+   ```
+4. Verify with `immich_ping` + `immich_assets_statistics`. Delete the snapshot after a day or two.
+5. Optional: `MACHINE_LEARNING_MODEL_REVISION=v2` in `.env` enables the newer ML models (becomes default in a later release).
 
 ## Host OS is irrelevant to Immich's version
 
@@ -87,7 +101,9 @@ docker exec -t immich_postgres pg_dumpall --clean --if-exists -U immich > /root/
 | Date | Event |
 |---|---|
 | ~2026-05-01 | Images pulled; running v2.7.5 |
-| 2026-07-18 | Snapshot `pre-immich-v3` created (first ever on this container). Upgrade to v3.0.3 planned. |
+| 2026-07-18 | Snapshot `pre-immich-v3` created (first ever on this container). Step A: VectorChord swap (`pre-vectorchord`); Step B: v2.7.5 → v3.0.3 (`pre-immich-3-0-3`). |
+| 2026-10-03 | v3.0.3 → v3.2.4 (snapshot `pre-immich-3-2-4`). |
+| 2026-11-08 | v3.2.4 → v3.3.6 (snapshot `pre-immich-3-3-6`). Verified: 63,259 assets. v3.3.6 = ML-container onnxruntime telemetry disabled; v3.3.5 = security fix. v3.4.0 still rc — stay on stable. |
 
 ### pgvecto.rs → VectorChord (required for v3)
 
@@ -152,7 +168,7 @@ docker exec -it immich_postgres psql -U immich -d immich -c "SHOW shared_preload
 - **No LXC exec via MCP.** The proxmox MCP's `execute_vm_command` is qemu-guest-agent only — works on VMs (HA 102), not containers. Use `pct enter 105` from the Proxmox shell.
 - **No SSH key configured** on 192.168.68.82 (port 22 open, returns `Permission denied (publickey,password)`). Installing a key would allow remote inspection without console access.
 
-## Enabled features (v2.7.5)
+## Enabled features (as of v2.7.5 — not re-audited since)
 
 Smart search, facial recognition, duplicate detection, map + reverse geocoding, trash, sidecar, password login.
 Not enabled: OAuth, email, external import, config file.
@@ -161,7 +177,7 @@ Not enabled: OAuth, email, external import, config file.
 
 ```
 immich_ping                 # version + connectivity
-immich_assets_statistics    # must stay at 61,059 / 1,487 / 62,546
+immich_assets_statistics    # must not drop (63,259 total on 2026-11-08; grows with uploads)
 immich_capabilities         # SmartSearch, FacialRecognition, DuplicateDetection
 immich_search_smart         # real test that vector embeddings survived
 immich_albums_list / immich_people_list
@@ -170,7 +186,9 @@ immich_albums_list / immich_people_list
 ## Rollback
 
 ```
-rollback_snapshot node='HOME-LAB' vmid='105' snapname='pre-immich-v3' vm_type='lxc'
+rollback_snapshot node='HOME-LAB' vmid='105' snapname='pre-immich-3-3-6' vm_type='lxc'
 ```
+
+Existing snapshots (2026-11-08): `pre-immich-v3`, `pre-vectorchord`, `pre-immich-3-0-3`, `pre-immich-3-2-4`, `pre-immich-3-3-6`. The older ones are stale rollback points and could be pruned.
 
 Delete the snapshot once an upgrade is confirmed good, so the thin pool stops accumulating divergence.
