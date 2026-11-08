@@ -46,7 +46,7 @@ Key settings are set through `GITEA__section__KEY` env vars in `docker-compose.y
 - **Daily:** `/etc/cron.d/gitea-dump` runs `/usr/local/sbin/gitea-dump.sh` every day at 03:30. It writes to `/opt/gitea/data/backups/gitea-dump-*.zip`, keeps the last 7, and logs to `/var/log/gitea-dump.log`.
 - **Off-box copy (Google Drive):** after each dump, the same script runs `rclone copy` of the newest zip to `gdrive:Backups/gitea` and prunes files there older than 30 days.
   - The remote name `gdrive` uses `scope=drive.file`, so rclone only sees the files it created. Its config is in `/root/.config/rclone/rclone.conf` inside the LXC.
-  - If the remote isn't configured, the script only writes the local dump and logs "not configured". **As of 2026-11-08 the `gdrive` remote is NOT configured**, so only the local dumps (last 7) and Proxmox snapshots exist.
+  - If the remote isn't configured, the script only writes the local dump and logs "not configured". The `gdrive` remote was configured and verified on 2026-11-08: a 100 MiB dump uploaded to `Backups/gitea` in about 14 s (manual `rclone copy`). The nightly 03:30 cron upload has not been observed yet. Check `/var/log/gitea-dump.log` after the first run.
   - One-time OAuth setup: run `rclone authorize` on the PC; steps are in `services/gitea/README.md` → "Google Drive backup".
   - Dumps are **unencrypted** on Drive. An optional rclone `crypt` remote can be set via `GITEA_BACKUP_REMOTE`.
 - **Snapshots:** take an LVM-thin snapshot before every upgrade, using `create_snapshot vm_type=lxc`.
