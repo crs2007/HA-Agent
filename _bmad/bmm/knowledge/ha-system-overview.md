@@ -31,7 +31,7 @@
 Bedroom (Parents), Lenny & Miley, Ofri, Kitchen, Living Room, Office, Hallway, Main Bathroom, Outdoor, Warehouse, Outdoor Hallway, Service Room, General
 
 ## Key Integrations
-Zigbee2MQTT (dual), Tuya Cloud + Tuya Local, Shelly, NUKI Smart Lock, Yi Cameras, Reolink Doorbell, Frigate, Doubletake, Google Home, Alexa (native + Alexa Media Player HACS), Samsung TVs (samsungtv_tizen), Spotify/Spotcast, AWTRIX 3 (Ulanzi), Oref Alert, HebCal, LLM Vision, Broadlink remotes, iRobot Roomba, Google Drive Backup, Watchman, HA-Housekeeper (config-health scanner, read-only protection mode; findings feed the Tix board weekly), Govee (Matter + Govee2MQTT)
+Zigbee2MQTT (dual: main `45df7312_zigbee2mqtt` base topic `zigbee2mqtt` + outdoor `9336c2b0_zigbee2mqtt` base topic `zigbee2mqttout`), Z2M Device Tracker (app `7066b6f6_z2m_tracker` + HACS integration `z2m_tracker`; tracks both Z2M networks, findings go to HA Repairs — shadow mode since 2026-11-18, no phone/persistent alerts), Tuya Cloud + Tuya Local, Shelly, NUKI Smart Lock, Yi Cameras, Reolink Doorbell, Frigate, Doubletake, Google Home, Alexa (native + Alexa Media Player HACS), Samsung TVs (samsungtv_tizen), Spotify/Spotcast, AWTRIX 3 (Ulanzi), Oref Alert, HebCal, LLM Vision, Broadlink remotes, iRobot Roomba, Google Drive Backup, Watchman, HA-Housekeeper (config-health scanner, read-only protection mode; findings feed the Tix board weekly), Govee (Matter + Govee2MQTT)
 
 ## Dual-Integration Devices
 Native HA integrations are preferred, but HACS/community integrations run alongside when native lacks features:
