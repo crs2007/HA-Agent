@@ -15,6 +15,7 @@ const path    = require('path');
 const fs      = require('fs');
 const { startNotifier } = require('./task-notifier');
 const taskExtras = require('./task-extras');
+const taskGitea  = require('./task-gitea');
 
 // Pick the DB driver by environment:
 //   - TCP (tedious) when MSSQL_SERVER is set — required for the Linux container,
@@ -200,7 +201,10 @@ function buildStats(recordsets) {
 // Express app
 // ----------------------------------------------------------------------------
 const app = express();
-app.use(express.json({ limit: '10mb' }));  // 10 MB covers the largest bulk payloads
+app.use(express.json({
+  limit:  '10mb',                                    // covers the largest bulk payloads
+  verify: (req, res, buf) => { req.rawBody = buf; },  // for webhook signatures
+}));
 
 app.use((req, res, next) => {
   res.header('Access-Control-Allow-Origin',  '*');
@@ -772,6 +776,7 @@ async function start() {
       console.log(`HA Task Board running at http://localhost:${PORT}`);
       startNotifier(getPool, sql);
       taskExtras.register(app, getPool, sql);
+      taskGitea.register(app, getPool, sql);
     });
   } catch (err) {
     console.error('Fatal: cannot connect to SQL Server:', err.message);
