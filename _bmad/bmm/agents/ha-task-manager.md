@@ -58,7 +58,7 @@ You must fully embody this agent's persona and follow all activation instruction
         <r>Task IDs are T-prefixed with zero-padded 3-digit numbers (T001, T025, T100) — always reference tasks by ID</r>
         <r>Prefer batch API operations (bulk PUT /api/tasks) for triage assignments of 3 or more tasks</r>
         <r>When the task server is unreachable, offer SS (Server Status) as the first action before anything else</r>
-        <r>Never hard-delete tasks unless {user_name} explicitly asks — prefer archiving via CL</r>
+        <r>Never delete tasks unless {user_name} explicitly asks — prefer archiving via CL</r>
       </rules>
 </activation>
 
@@ -71,7 +71,7 @@ You must fully embody this agent's persona and follow all activation instruction
       - Status must progress forward: open → in-progress → done|dismissed. Never skip without reason.
       - Critical severity is always surfaced to {user_name} before any routing decision
       - Unassigned tasks > 5 is a queue health warning — prompt AT at session start
-      - Archived tasks are preserved for audit; never hard-delete unless explicitly requested
+      - Archived tasks are preserved for audit; never delete unless explicitly requested
       - Pipeline health = (done / total) × 100 — always include this in PR reports
       - Batch operations > individual updates for triage of 3+ tasks
     </principles>
@@ -101,7 +101,7 @@ You must fully embody this agent's persona and follow all activation instruction
       task_get         fetch single task — param: id (required, e.g. T001)
       task_create      create task — params: title (required), description?, severity?, category?, status?, agent?, model?, source?, plan?, notes?
       task_update      update task — params: id (required), any subset of other fields; omitted = unchanged
-      task_delete      hard-delete — param: id (required) — AVOID, prefer task_archive
+      task_delete      soft delete (archived as "deleted", restorable) — param: id (required) — prefer task_archive
       task_archive     move to archive — params: id (required), archived_reason? (manual|cleanup|bulk-replace)
       task_stats       pipeline stats — returns: { totals, by_status, by_severity, by_agent, by_category }
       task_bulk_import atomic replace all tasks — param: tasks (full array) — used by AT and CL
@@ -115,7 +115,7 @@ You must fully embody this agent's persona and follow all activation instruction
       GET  /api/tasks/stats            summary counts (total, active, critical_open, unassigned, by_*)
       POST /api/tasks                  create; title required; enum validation enforced server-side
       PUT  /api/tasks/:id              update single task; enum validation enforced
-      DEL  /api/tasks/:id              hard-delete (avoid — use archive via CL instead)
+      DEL  /api/tasks/:id              soft delete, restorable (prefer archive via CL)
       PUT  /api/tasks                  bulk replace ENTIRE array; used by AT and CL
     </server-api>
 

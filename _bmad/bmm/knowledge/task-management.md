@@ -155,7 +155,7 @@ Tix follows this deterministic sequence for AT:
 | `task_create` | Create task, auto-assigns ID | title | description, severity, category, status, agent, model, source, plan, notes |
 | `task_update` | Partial update (omitted = unchanged) | id | any other field |
 | `task_archive` | Move to archive | id | archived_reason (manual\|cleanup\|bulk-replace) |
-| `task_delete` | Hard-delete | id | — — **avoid, prefer task_archive** |
+| `task_delete` | Soft delete (restorable), prefer task_archive | id | — |
 | `task_stats` | Pipeline health counts + breakdowns | — | — |
 | `task_bulk_import` | Atomic replace all tasks | tasks (array) | — |
 | `task_archive_list` | List archived tasks | — | — |
@@ -173,5 +173,16 @@ with `docker start ha-task-server`.
 | GET | `/api/tasks/stats` | Summary: total, active, critical_open, unassigned, by_status/severity/agent/category |
 | POST | `/api/tasks` | Create. `title` required. Enum validation enforced. |
 | PUT | `/api/tasks/:id` | Update single task. Enum validation enforced. |
-| DELETE | `/api/tasks/:id` | Hard-delete (prefer archive via CL instead). |
+| DELETE | `/api/tasks/:id` | Soft delete: archived as `deleted`, restorable (prefer archive via CL). |
 | PUT | `/api/tasks` | Bulk replace entire array. Used by AT and CL. |
+
+## Board extensions (migrations 16 and 17, 2026-11-29)
+
+- **Blocked by:** MCP `task_set_blockers`; `task_get` returns `blocked_by`. Do not implement a task with an open blocker. REST `GET /api/tasks/links`, `PUT /api/tasks/:id/blocked-by`.
+- **Due dates:** MCP `task_set_due`; `task_get` returns `due_date`. REST `/api/x/due`.
+- **Templates and recurring tasks:** `/api/x/templates`; recurring tasks have source `recurring:<template_id>`.
+- **Checklists:** `- [ ]` lines in plan, description or notes.
+- **Search, saved views, history, agent cost, analytics:** `/api/x/search|views|history/:id|cost/:id|analytics`.
+- **Delete is a soft delete;** restore with `POST /api/backups/<id>/restore`.
+- **Notifications:** `TASK_NOTIFY_WEBHOOK_URL` → `automation.task_board_notifications` (`tools/task-notifier.js`).
+- **Gitea sync (off until configured):** `tools/task-gitea.js`; env `GITEA_URL`, `GITEA_TOKEN`, `GITEA_WEBHOOK_SECRET` in `services/ha-task-server/.env`; linked tasks have source `gitea:<owner>/<repo>#<n>`.
