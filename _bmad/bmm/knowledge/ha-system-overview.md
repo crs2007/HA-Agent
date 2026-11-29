@@ -52,7 +52,8 @@ Native HA integrations are preferred, but HACS/community integrations run alongs
 | Z2M Outdoor | `tcp://192.168.68.188:6639` (SLZB-06, ZStack) |
 | Z2M Frontend | Port 8099 |
 | Frigate | `http://192.168.68.246:5000` |
-| AWTRIX MQTT | `ulanzi/custom/*` / `ulanzi/notify` |
+| AWTRIX MQTT | Office `awtrix/custom/*` / `awtrix/notify` (192.168.68.143) · Kitchen `awtrix_kitchen/custom/*` / `awtrix_kitchen/notify` (192.168.68.113) |
+| AWTRIX firmware | Both clocks run the **Hebrew fork** of AWTRIX 3 v0.98 (`E:\GitHub\awtrix3-hebrew`, branch `hebrew`, since 2026-11-29): send Hebrew `text` directly (RTL + bidi handled on-device). ⚠️ Never press "Start Update" — it reinstalls upstream and drops Hebrew. Multi-color `text` fragment arrays don't get RTL scrolling; use a single `text` + `color` for Hebrew. |
 
 ## Zigbee2MQTT Dual Instances
 | Instance | Coordinator | MQTT Topic |
