@@ -397,14 +397,14 @@ async function callTool(name, args) {
 
   if (name === 'task_get') {
     const req = db.request();
-    req.input('id', sql.Char(4), args.id);
+    req.input('id', sql.VarChar(8), args.id);
     const result = await req.execute('dbo.usp_Task_GetById');
     return jsonText(result.recordset[0] ?? null);
   }
 
   if (name === 'task_create') {
     const req = db.request();
-    req.input('id',          sql.Char(4),          null);
+    req.input('id',          sql.VarChar(8),          null);
     req.input('title',       sql.NVarChar(500),     args.title);
     req.input('description', sql.NVarChar(sql.MAX), args.description ?? null);
     req.input('severity_id', sql.SmallInt,          args.severity != null ? SEVERITY_ID[args.severity] : 2);
@@ -424,7 +424,7 @@ async function callTool(name, args) {
 
   if (name === 'task_update') {
     const req = db.request();
-    req.input('id',          sql.Char(4),          args.id);
+    req.input('id',          sql.VarChar(8),          args.id);
     req.input('title',       sql.NVarChar(500),     args.title       ?? null);
     req.input('description', sql.NVarChar(sql.MAX), args.description ?? null);
     req.input('severity_id', sql.SmallInt,          args.severity != null ? SEVERITY_ID[args.severity] : null);
@@ -442,14 +442,14 @@ async function callTool(name, args) {
 
   if (name === 'task_delete') {
     const req = db.request();
-    req.input('id', sql.Char(4), args.id);
+    req.input('id', sql.VarChar(8), args.id);
     await req.execute('dbo.usp_Task_Delete');
     return { content: [{ type: 'text', text: `Task ${args.id} deleted.` }] };
   }
 
   if (name === 'task_archive') {
     const req = db.request();
-    req.input('id',              sql.Char(4),       args.id);
+    req.input('id',              sql.VarChar(8),       args.id);
     req.input('archived_reason', sql.NVarChar(100), args.archived_reason ?? 'manual');
     await req.execute('dbo.usp_Task_Archive');
     return { content: [{ type: 'text', text: `Task ${args.id} archived (reason: ${args.archived_reason ?? 'manual'}).` }] };
@@ -487,7 +487,7 @@ async function callTool(name, args) {
 
   if (name === 'task_audit') {
     const req = db.request();
-    req.input('task_id', sql.Char(4), args.task_id);
+    req.input('task_id', sql.VarChar(8), args.task_id);
     const result = await req.execute('dbo.usp_Audit_GetByTaskId');
     return jsonText(result.recordset);
   }

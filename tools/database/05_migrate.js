@@ -126,7 +126,7 @@ async function migrate() {
 
     // Idempotent: skip if already in Tasks table
     const existing = await pool.request()
-      .input('id', sql.Char(4), t.id)
+      .input('id', sql.VarChar(8), t.id)
       .query('SELECT 1 FROM dbo.Tasks WHERE id = @id');
 
     if (existing.recordset.length > 0) {
@@ -137,7 +137,7 @@ async function migrate() {
 
     try {
       await pool.request()
-        .input('id',          sql.Char(4),          t.id)
+        .input('id',          sql.VarChar(8),          t.id)
         .input('title',       sql.NVarChar(500),     t.title       ?? null)
         .input('description', sql.NVarChar(sql.MAX), t.description ?? null)
         .input('severity_id', sql.SmallInt,            SEVERITY_ID[t.severity])

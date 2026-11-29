@@ -359,7 +359,7 @@ app.get('/api/tasks/:id', async (req, res) => {
   try {
     const db     = await getPool();
     const result = await db.request()
-      .input('id', sql.Char(4), req.params.id)
+      .input('id', sql.VarChar(8), req.params.id)
       .execute('dbo.usp_Task_GetById');
     if (result.recordset.length === 0)
       return res.status(404).json({ error: 'Not found' });
@@ -377,7 +377,7 @@ app.post('/api/tasks', async (req, res) => {
     const db   = await getPool();
     const body = req.body || {};
     const result = await db.request()
-      .input('id',          sql.Char(4),          null)
+      .input('id',          sql.VarChar(8),          null)
       .input('title',       sql.NVarChar(500),     body.title       ?? null)
       .input('description', sql.NVarChar(sql.MAX), body.description ?? null)
       .input('severity_id', sql.SmallInt,          SEVERITY_ID[body.severity] ?? 2)
@@ -427,7 +427,7 @@ app.post('/api/tasks/:id/save-review', async (req, res) => {
 
     const db = await getPool();
     const result = await db.request()
-      .input('id',                   sql.Char(4),           req.params.id)
+      .input('id',                   sql.VarChar(8),           req.params.id)
       .input('plan_review',          sql.NVarChar(sql.MAX), content)
       .input('plan_review_provider', sql.NVarChar(40),      provider)
       .input('plan_review_model',    sql.NVarChar(80),      model)
@@ -454,7 +454,7 @@ app.post('/api/tasks/:id/apply-review', async (req, res) => {
     const db = await getPool();
 
     const taskRes = await db.request()
-      .input('id', sql.Char(4), req.params.id)
+      .input('id', sql.VarChar(8), req.params.id)
       .execute('dbo.usp_Task_GetById');
     if (taskRes.recordset.length === 0)
       return res.status(404).json({ error: 'Task not found' });
@@ -478,7 +478,7 @@ app.post('/api/tasks/:id/apply-review', async (req, res) => {
       : null;
 
     await db.request()
-      .input('id',          sql.Char(4),          req.params.id)
+      .input('id',          sql.VarChar(8),          req.params.id)
       .input('title',       sql.NVarChar(500),     null)
       .input('description', sql.NVarChar(sql.MAX), null)
       .input('severity_id', sql.SmallInt,          null)
@@ -494,7 +494,7 @@ app.post('/api/tasks/:id/apply-review', async (req, res) => {
 
     // Step 2: clear the five review columns via usp_Task_SaveReview with NULLs
     const saveRes = await db.request()
-      .input('id',                   sql.Char(4),           req.params.id)
+      .input('id',                   sql.VarChar(8),           req.params.id)
       .input('plan_review',          sql.NVarChar(sql.MAX), null)
       .input('plan_review_provider', sql.NVarChar(40),      null)
       .input('plan_review_model',    sql.NVarChar(80),      null)
@@ -523,7 +523,7 @@ app.post('/api/tasks/:id/solution', async (req, res) => {
 
     const db = await getPool();
     const result = await db.request()
-      .input('id',                sql.Char(4),           req.params.id)
+      .input('id',                sql.VarChar(8),           req.params.id)
       .input('solution',          sql.NVarChar(sql.MAX), solution)
       .input('solution_provider', sql.NVarChar(40),      provider)
       .input('solution_model',    sql.NVarChar(80),      model ?? null)
@@ -549,7 +549,7 @@ app.put('/api/tasks/:id/keywords', async (req, res) => {
 
     const db = await getPool();
     const result = await db.request()
-      .input('task_id',       sql.Char(4),           req.params.id)
+      .input('task_id',       sql.VarChar(8),           req.params.id)
       .input('keywords_json', sql.NVarChar(sql.MAX), JSON.stringify(req.body))
       .execute('dbo.usp_TaskKeywords_Replace');
 
@@ -567,7 +567,7 @@ app.get('/api/tasks/:id/keywords', async (req, res) => {
   try {
     const db = await getPool();
     const result = await db.request()
-      .input('task_id', sql.Char(4), req.params.id)
+      .input('task_id', sql.VarChar(8), req.params.id)
       .execute('dbo.usp_TaskKeywords_GetByTask');
 
     res.json(result.recordset);
@@ -612,7 +612,7 @@ app.put('/api/tasks/:id', async (req, res) => {
     const has  = key => Object.prototype.hasOwnProperty.call(body, key);
     const db   = await getPool();
     const result = await db.request()
-      .input('id',          sql.Char(4),          req.params.id)
+      .input('id',          sql.VarChar(8),          req.params.id)
       .input('title',       sql.NVarChar(500),     has('title')       ? body.title       : null)
       .input('description', sql.NVarChar(sql.MAX), has('description') ? body.description : null)
       .input('severity_id', sql.SmallInt,          has('severity')    ? SEVERITY_ID[body.severity] : null)
@@ -641,7 +641,7 @@ app.delete('/api/tasks/:id', async (req, res) => {
   try {
     const db = await getPool();
     await db.request()
-      .input('id', sql.Char(4), req.params.id)
+      .input('id', sql.VarChar(8), req.params.id)
       .execute('dbo.usp_Task_Delete');
     res.sendStatus(204);
   } catch (e) {
@@ -682,11 +682,14 @@ app.get('/api/backups', async (req, res) => {
 app.post('/api/backups/:name/restore', async (req, res) => {
   try {
     const db     = await getPool();
-    const taskId = req.params.name.substring(0, 4);  // extract "T025" from the name
+    // Extract the task ID ("T025", "T1234", ...) — IDs are VARCHAR(8) since migration 13.
+    const idMatch = /^T\d{3,5}(?=_|$)/.exec(req.params.name);
+    if (!idMatch) return res.status(400).json({ error: 'Invalid archive name' });
+    const taskId = idMatch[0];
 
     // Fetch the archived row
     const archResult = await db.request()
-      .input('id', sql.Char(4), taskId)
+      .input('id', sql.VarChar(8), taskId)
       .query('SELECT * FROM dbo.TasksArchive WHERE id = @id');
 
     if (archResult.recordset.length === 0)
@@ -694,7 +697,7 @@ app.post('/api/backups/:name/restore', async (req, res) => {
 
     // Reject if already in active Tasks
     const activeResult = await db.request()
-      .input('id', sql.Char(4), taskId)
+      .input('id', sql.VarChar(8), taskId)
       .query('SELECT 1 FROM dbo.Tasks WHERE id = @id');
 
     if (activeResult.recordset.length > 0)
@@ -702,7 +705,7 @@ app.post('/api/backups/:name/restore', async (req, res) => {
 
     const t = archResult.recordset[0];
     await db.request()
-      .input('id',          sql.Char(4),          t.id)
+      .input('id',          sql.VarChar(8),          t.id)
       .input('title',       sql.NVarChar(500),     t.title)
       .input('description', sql.NVarChar(sql.MAX), t.description)
       .input('severity_id', sql.SmallInt,          t.severity_id)
