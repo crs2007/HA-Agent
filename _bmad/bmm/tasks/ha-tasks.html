@@ -1303,7 +1303,7 @@ async function saveModal() {
 }
 
 async function confirmDelete(id) {
-  if (!confirm(`Delete ${id}? This cannot be undone.`)) return;
+  if (!confirm(`Delete ${id}? You can restore it from "Archived / deleted".`)) return;
   try {
     await remove(id);
     if (expandedId === id) expandedId = null;
@@ -1739,6 +1739,7 @@ function renderCards() {
 // Init
 load();
 </script>
+<script src="/extras.js"></script>
 <script src="/footer.js"></script>
 </body>
 </html>

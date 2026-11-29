@@ -14,6 +14,7 @@ const express = require('express');
 const path    = require('path');
 const fs      = require('fs');
 const { startNotifier } = require('./task-notifier');
+const taskExtras = require('./task-extras');
 
 // Pick the DB driver by environment:
 //   - TCP (tedious) when MSSQL_SERVER is set — required for the Linux container,
@@ -79,6 +80,8 @@ function parseAgentRoster() {
     role:        (AGENT_META[a.name] || {}).role || '',
   }));
 }
+
+const EXTRAS_JS      = path.join(__dirname, '..', '_bmad', 'bmm', 'tasks', 'extras.js');
 
 // ── String → FK ID maps (mirror dbo._Severity / dbo._Status seed data) ──────
 const SEVERITY_ID = { low: 1, medium: 2, high: 3, critical: 4 };
@@ -214,6 +217,7 @@ app.get('/', (req, res) => res.sendFile(HTML_FILE));
 // /footer.js is injected by both the board and the console; /changelog is the
 // hidden page the footer's version number links to.
 app.get('/footer.js', (req, res) => res.sendFile(FOOTER_JS));
+app.get('/extras.js', (req, res) => res.sendFile(EXTRAS_JS));
 app.get('/changelog', (req, res) => res.sendFile(CHANGELOG_HTML));
 
 // GET /api/version — newest release (footer version + release date) + repo info.
@@ -721,42 +725,14 @@ app.post('/api/backups/:name/restore', async (req, res) => {
     if (!idMatch) return res.status(400).json({ error: 'Invalid archive name' });
     const taskId = idMatch[0];
 
-    // Fetch the archived row
-    const archResult = await db.request()
-      .input('id', sql.VarChar(8), taskId)
-      .query('SELECT * FROM dbo.TasksArchive WHERE id = @id');
-
-    if (archResult.recordset.length === 0)
-      return res.status(404).json({ error: 'Archive record not found' });
-
-    // Reject if already in active Tasks
-    const activeResult = await db.request()
-      .input('id', sql.VarChar(8), taskId)
-      .query('SELECT 1 FROM dbo.Tasks WHERE id = @id');
-
-    if (activeResult.recordset.length > 0)
-      return res.status(409).json({ error: 'Task already exists in active set' });
-
-    const t = archResult.recordset[0];
     await db.request()
-      .input('id',          sql.VarChar(8),          t.id)
-      .input('title',       sql.NVarChar(500),     t.title)
-      .input('description', sql.NVarChar(sql.MAX), t.description)
-      .input('severity_id', sql.SmallInt,          t.severity_id)
-      .input('category',    sql.NVarChar(50),      t.category)
-      .input('status_id',   sql.SmallInt,          t.status_id)
-      .input('agent',       sql.NVarChar(60),      t.agent)
-      .input('model',       sql.NVarChar(20),      t.model)
-      .input('source',      sql.NVarChar(500),     t.source)
-      .input('plan',        sql.NVarChar(sql.MAX), t.plan)
-      .input('log_count',   sql.Int,               t.log_count)
-      .input('notes',       sql.NVarChar(sql.MAX), t.notes)
-      .input('created_at',  sql.DateTime2(3),      new Date(t.created_at))
-      .input('updated_at',  sql.DateTime2(3),      new Date(t.updated_at))
-      .execute('dbo.usp_Task_Insert');
+      .input('id', sql.VarChar(8), taskId)
+      .execute('dbo.usp_Task_Restore');
 
     res.json({ restored: taskId, tasks: 1 });
   } catch (e) {
+    if (e.number === 50002) return res.status(404).json({ error: e.message });
+    if (e.number === 50015) return res.status(409).json({ error: e.message });
     res.status(500).json({ error: e.message });
   }
 });
@@ -795,6 +771,7 @@ async function start() {
     app.listen(PORT, () => {
       console.log(`HA Task Board running at http://localhost:${PORT}`);
       startNotifier(getPool, sql);
+      taskExtras.register(app, getPool, sql);
     });
   } catch (err) {
     console.error('Fatal: cannot connect to SQL Server:', err.message);

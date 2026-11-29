@@ -180,8 +180,20 @@ const TOOLS = [
     },
   },
   {
+    name: 'task_set_due',
+    description: 'Set or clear (null) the due date of a task.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id:       { type: 'string', description: 'Task ID', pattern: '^T[0-9]{3,5}$' },
+        due_date: { type: ['string', 'null'], description: 'YYYY-MM-DD, or null to clear' },
+      },
+      required: ['id', 'due_date'],
+    },
+  },
+  {
     name: 'task_delete',
-    description: 'Hard-delete a task by ID. The audit trail entry is preserved.',
+    description: 'Delete a task by ID. It moves to the archive (reason "deleted") and can be restored from the board.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -265,6 +277,7 @@ const ANNOTATIONS = {
   // Writes (same args → same end state)
   task_update: WRITE,
   task_set_blockers: WRITE,
+  task_set_due: WRITE,
   // Writes that are NOT idempotent — each call mints a new row/id
   task_create: { ...WRITE, idempotentHint: false },
   // Destructive: removes or overwrites data
@@ -416,7 +429,9 @@ async function callTool(name, args) {
     if (!task) return jsonText(null);
     const links = await db.request().input('id', sql.VarChar(8), args.id)
       .query('SELECT depends_on_id AS id, is_open FROM dbo.vw_TaskLinks WHERE task_id = @id ORDER BY depends_on_id');
-    return jsonText({ ...task, blocked_by: links.recordset });
+    const due = await db.request().input('id', sql.VarChar(8), args.id)
+      .query('SELECT CONVERT(CHAR(10), due_date, 23) AS due_date FROM dbo.TaskDue WHERE task_id = @id');
+    return jsonText({ ...task, due_date: due.recordset[0]?.due_date ?? null, blocked_by: links.recordset });
   }
 
   if (name === 'task_set_blockers') {
@@ -463,6 +478,14 @@ async function callTool(name, args) {
     req.input('notes',       sql.NVarChar(sql.MAX), args.notes       ?? null);
     const result = await req.execute('dbo.usp_Task_Update');
     return jsonText(result.recordset[0] ?? null);
+  }
+
+  if (name === 'task_set_due') {
+    const req = db.request();
+    req.input('task_id',  sql.VarChar(8),  args.id);
+    req.input('due_date', sql.VarChar(10), args.due_date ?? null);
+    await req.execute('dbo.usp_TaskDue_Set');
+    return { content: [{ type: 'text', text: `Task ${args.id} due date: ${args.due_date ?? 'cleared'}.` }] };
   }
 
   if (name === 'task_delete') {
