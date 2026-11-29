@@ -117,7 +117,7 @@ const TOOLS = [
   },
   {
     name: 'task_get',
-    description: 'Get a single task by ID (e.g. T001).',
+    description: 'Get a single task by ID (e.g. T001). blocked_by lists its blockers; do not implement a task while any has is_open = true.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -165,6 +165,18 @@ const TOOLS = [
         notes:       { type: 'string', description: 'New or updated notes' },
       },
       required: ['id'],
+    },
+  },
+  {
+    name: 'task_set_blockers',
+    description: 'Set which tasks block a task (replaces the whole list; [] clears it). Rejects unknown IDs, self-links and cycles.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id:         { type: 'string', description: 'The blocked task', pattern: '^T[0-9]{3,5}$' },
+        depends_on: { type: 'array', items: { type: 'string', pattern: '^T[0-9]{3,5}$' }, description: 'IDs of the blocking tasks' },
+      },
+      required: ['id', 'depends_on'],
     },
   },
   {
@@ -252,6 +264,7 @@ const ANNOTATIONS = {
   task_audit: READ,
   // Writes (same args → same end state)
   task_update: WRITE,
+  task_set_blockers: WRITE,
   // Writes that are NOT idempotent — each call mints a new row/id
   task_create: { ...WRITE, idempotentHint: false },
   // Destructive: removes or overwrites data
@@ -399,7 +412,19 @@ async function callTool(name, args) {
     const req = db.request();
     req.input('id', sql.VarChar(8), args.id);
     const result = await req.execute('dbo.usp_Task_GetById');
-    return jsonText(result.recordset[0] ?? null);
+    const task = result.recordset[0];
+    if (!task) return jsonText(null);
+    const links = await db.request().input('id', sql.VarChar(8), args.id)
+      .query('SELECT depends_on_id AS id, is_open FROM dbo.vw_TaskLinks WHERE task_id = @id ORDER BY depends_on_id');
+    return jsonText({ ...task, blocked_by: links.recordset });
+  }
+
+  if (name === 'task_set_blockers') {
+    const req = db.request();
+    req.input('task_id',    sql.VarChar(8),          args.id);
+    req.input('depends_on', sql.NVarChar(sql.MAX), JSON.stringify(args.depends_on));
+    const result = await req.execute('dbo.usp_TaskLinks_Replace');
+    return jsonText(result.recordset);
   }
 
   if (name === 'task_create') {

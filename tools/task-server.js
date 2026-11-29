@@ -353,6 +353,39 @@ app.get('/api/tasks', async (req, res) => {
 });
 
 // ============================================================================
+// Task dependencies ("blocked by")
+// GET /api/tasks/links must stay registered before GET /api/tasks/:id.
+// ============================================================================
+app.get('/api/tasks/links', async (req, res) => {
+  try {
+    const db     = await getPool();
+    const result = await db.request()
+      .query('SELECT task_id, depends_on_id, is_open FROM dbo.vw_TaskLinks ORDER BY task_id, depends_on_id');
+    res.json(result.recordset);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// PUT /api/tasks/:id/blocked-by  { "depends_on": ["T001"] }  — replaces the list
+app.put('/api/tasks/:id/blocked-by', async (req, res) => {
+  const ids = req.body?.depends_on;
+  if (!Array.isArray(ids)) return res.status(400).json({ error: 'depends_on must be an array of task IDs' });
+  try {
+    const db     = await getPool();
+    const result = await db.request()
+      .input('task_id',    sql.VarChar(8),          req.params.id)
+      .input('depends_on', sql.NVarChar(sql.MAX), JSON.stringify(ids))
+      .execute('dbo.usp_TaskLinks_Replace');
+    res.json(result.recordset);
+  } catch (e) {
+    if (e.number === 50002) return res.status(404).json({ error: 'Not found' });
+    if (e.number >= 50010 && e.number <= 50013) return res.status(400).json({ error: e.message });
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ============================================================================
 // GET /api/tasks/:id  — get a single task by ID
 // IMPORTANT: must be registered AFTER /api/tasks/stats — Express matches in order.
 // ============================================================================
