@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>HA Task Board</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📋</text></svg>">
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -681,7 +682,7 @@
 <div class="header">
   <h1><span>🏠</span> HA Task Board</h1>
   <div class="stats" id="stats"></div>
-  <a href="/agents" style="color:var(--accent);text-decoration:none;font-weight:600;font-size:13px;border:1px solid var(--border);padding:6px 12px;border-radius:6px;white-space:nowrap" title="Agent Console">🤖 Agent Console →</a>
+  <a href="agents" style="color:var(--accent);text-decoration:none;font-weight:600;font-size:13px;border:1px solid var(--border);padding:6px 12px;border-radius:6px;white-space:nowrap" title="Agent Console">🤖 Agent Console →</a>
 </div>
 
 <!-- Tab bar -->
@@ -893,7 +894,7 @@
 <div class="toast" id="toast"></div>
 
 <script>
-const API = '/api/tasks';
+const API = 'api/tasks';
 let tasks = [];
 let links = [];   // [{task_id, depends_on_id, is_open}]
 let sortCol = 'severity';
@@ -1394,7 +1395,7 @@ async function applyReview() {
   if (!id) return;
   if (!confirm('Replace the current plan with the proposed alternative? The previous plan is preserved in the audit trail.')) return;
   try {
-    const r = await fetch(`/api/tasks/${id}/apply-review`, { method: 'POST' });
+    const r = await fetch(`api/tasks/${id}/apply-review`, { method: 'POST' });
     if (!r.ok) {
       const err = await r.text();
       let msg = err;
@@ -1739,7 +1740,7 @@ function renderCards() {
 // Init
 load();
 </script>
-<script src="/extras.js"></script>
-<script src="/footer.js"></script>
+<script src="extras.js"></script>
+<script src="footer.js"></script>
 </body>
 </html>

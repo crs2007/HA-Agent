@@ -54,7 +54,7 @@
   footer.innerHTML =
     '<span>Released <span id="sf-date">—</span></span>' +
     '<span class="sf-sep">·</span>' +
-    '<a id="sf-version" href="/changelog" title="View the changelog">v—</a>' +
+    '<a id="sf-version" href="changelog" title="View the changelog">v—</a>' +
     '<span class="sf-sep">·</span>' +
     '<a id="sf-repo" href="' + REPO_URL + '" target="_blank" rel="noopener">' + REPO + '</a>' +
     '<span class="sf-sep">·</span>' +
@@ -64,7 +64,7 @@
   footer.querySelector('#sf-bug').href = buildIssueUrl();
 
   // Fill in version + release date from the DB-backed endpoint (best-effort).
-  fetch('/api/version')
+  fetch('api/version')
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (v) {
       if (!v) return;

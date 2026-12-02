@@ -116,7 +116,7 @@
       ${checklist(t).map(i => `<label><input type="checkbox" data-field="${i.field}" data-n="${i.n}"${i.done ? ' checked' : ''}> ${esc(i.text)}</label>`).join('')}
       <div style="margin-top:8px"><button class="detail-link" data-act="history">History and agent runs</button></div>`;
     el.querySelector('input[type=date]').onchange = guard(async e => {
-      await call('PUT', `/api/x/due/${t.id}`, { due_date: e.target.value || null });
+      await call('PUT', `api/x/due/${t.id}`, { due_date: e.target.value || null });
       await loadDue(); render();
     });
     el.querySelectorAll('input[type=checkbox]').forEach(box => {
@@ -127,7 +127,7 @@
   }
 
   const showHistory = guard(async id => {
-    const [rows, cost] = await Promise.all([call('GET', `/api/x/history/${id}`), call('GET', `/api/x/cost/${id}`)]);
+    const [rows, cost] = await Promise.all([call('GET', `api/x/history/${id}`), call('GET', `api/x/cost/${id}`)]);
     const clip = v => { const s = String(v ?? ''); return esc(s.length > 120 ? s.slice(0, 120) + '…' : s); };
     open(`History: ${id}`, `
       <p>${cost.runs} agent run(s) mention this task · ${(cost.duration_ms / 60000).toFixed(1)} min ·
@@ -164,7 +164,7 @@
       <div class="row"><input class="grow" id="x-q" type="search" placeholder="Title, plan, notes, solution, keyword…">
         <button class="btn btn-primary" id="x-go">Search</button></div><div id="x-results"></div>`);
     const run = guard(async () => {
-      const hits = await call('GET', `/api/x/search?q=${encodeURIComponent($('x-q').value)}`);
+      const hits = await call('GET', `api/x/search?q=${encodeURIComponent($('x-q').value)}`);
       $('x-results').innerHTML = table(['ID', 'Title', 'Status', 'Matched in', ''], hits.map(h => [
         h.id, esc(h.title), esc(h.status), esc(h.matched),
         h.archived ? `<button class="detail-link" data-restore="${h.id}">Restore</button>`
@@ -182,7 +182,7 @@
     $('x-body').querySelectorAll('[data-edit]').forEach(b => { b.onclick = () => { close(); openEdit(b.dataset.edit); }; });
     $('x-body').querySelectorAll('[data-restore]').forEach(b => {
       b.onclick = guard(async () => {
-        await call('POST', `/api/backups/${b.dataset.restore}/restore`);
+        await call('POST', `api/backups/${b.dataset.restore}/restore`);
         showToast(`${b.dataset.restore} restored`, 'success');
         await load();
         await refresh();
@@ -192,7 +192,7 @@
 
   // ── Archive and deleted tasks ─────────────────────────────────────────────
   const showArchive = guard(async () => {
-    const rows = await call('GET', '/api/backups');
+    const rows = await call('GET', 'api/backups');
     open('Archived and deleted tasks', `
       <div class="row"><select id="x-reason"><option value="">All</option><option value="deleted">Deleted only</option></select></div>
       <div id="x-list"></div>`);
@@ -213,7 +213,7 @@
     `<option value="${v}"${v === selected ? ' selected' : ''}>${l}</option>`).join('');
 
   const showTemplates = guard(async (editing) => {
-    const list = await call('GET', '/api/x/templates');
+    const list = await call('GET', 'api/x/templates');
     const t = list.find(x => x.template_id === editing) || {};
     open('Templates and recurring tasks', `
       ${table(['Title', 'Severity', 'Agent', 'Repeats', 'Next run', ''], list.map(x => [
@@ -236,7 +236,7 @@
       <p class="muted">A repeating template files a task on its run date. With no date it starts today.</p>`);
     $('x-t-save').onclick = guard(async () => {
       const val = k => $('x-t-' + k).value.trim();
-      await call(t.template_id ? 'PUT' : 'POST', '/api/x/templates' + (t.template_id ? '/' + t.template_id : ''), {
+      await call(t.template_id ? 'PUT' : 'POST', 'api/x/templates' + (t.template_id ? '/' + t.template_id : ''), {
         title: val('title'), severity: val('severity'), category: val('category'), agent: val('agent'),
         repeat_every: val('every') || null, next_run: val('next') || null,
         description: val('description'), plan: val('plan') });
@@ -249,7 +249,7 @@
     $('x-body').querySelectorAll('[data-del]').forEach(b => {
       b.onclick = guard(async () => {
         if (!confirm(`Delete the template "${by(b.dataset.del).title}"?`)) return;
-        await call('DELETE', `/api/x/templates/${b.dataset.del}`);
+        await call('DELETE', `api/x/templates/${b.dataset.del}`);
         showTemplates();
       });
     });
@@ -267,7 +267,7 @@
   const FILTERS = ['f-severity', 'f-status', 'f-agent', 'search'];
   let views = [];
   const loadViews = guard(async () => {
-    views = await call('GET', '/api/x/views');
+    views = await call('GET', 'api/x/views');
     $('x-view').innerHTML = '<option value="">⭐ Saved views…</option>'
       + views.map(v => `<option>${esc(v.name)}</option>`).join('');
   });
@@ -282,7 +282,7 @@
     if (!name?.trim()) return;
     const filters = Object.fromEntries(FILTERS.map(id => [id, $(id).value]));
     filters.tab = activeTab;
-    await call('PUT', `/api/x/views/${encodeURIComponent(name.trim())}`, { filters });
+    await call('PUT', `api/x/views/${encodeURIComponent(name.trim())}`, { filters });
     await loadViews();
     $('x-view').value = name.trim();
     showToast('View saved', 'success');
@@ -290,13 +290,13 @@
   const deleteView = guard(async () => {
     const name = $('x-view').value;
     if (!name || !confirm(`Delete the saved view "${name}"?`)) return;
-    await call('PUT', `/api/x/views/${encodeURIComponent(name)}`, { filters: null });
+    await call('PUT', `api/x/views/${encodeURIComponent(name)}`, { filters: null });
     await loadViews();
   });
 
   // ── Analytics ─────────────────────────────────────────────────────────────
   const showAnalytics = guard(async () => {
-    const a = await call('GET', '/api/x/analytics');
+    const a = await call('GET', 'api/x/analytics');
     const max = Math.max(1, ...a.weeks.flatMap(w => [w.created, w.done]));
     const bar = n => `<span class="x-bar" style="width:${Math.round(n / max * 140)}px"></span>${n}`;
     open('Analytics', `
@@ -332,7 +332,7 @@
 
   // ── Hook into the board ───────────────────────────────────────────────────
   async function loadDue() {
-    due = new Map((await call('GET', '/api/x/due')).map(r => [r.task_id, r.due_date]));
+    due = new Map((await call('GET', 'api/x/due')).map(r => [r.task_id, r.due_date]));
   }
   const baseRender = render, baseCards = renderCards, baseDetail = insertDetail;
   window.render      = () => { baseRender(); decorate(); };

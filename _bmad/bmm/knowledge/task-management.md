@@ -184,5 +184,5 @@ with `docker start ha-task-server`.
 - **Checklists:** `- [ ]` lines in plan, description or notes.
 - **Search, saved views, history, agent cost, analytics:** `/api/x/search|views|history/:id|cost/:id|analytics`.
 - **Delete is a soft delete;** restore with `POST /api/backups/<id>/restore`.
-- **Notifications:** `TASK_NOTIFY_WEBHOOK_URL` → `automation.task_board_notifications` (`tools/task-notifier.js`).
+- **Notifications:** `TASK_NOTIFY_WEBHOOK_URL` → `automation.task_board_notifications` (`tools/task-notifier.js`). Tapping the phone notification opens the HA panel `/tasks` (משימות), a hass_ingress `work_mode: ingress` proxy of `http://192.168.68.246:3001` (live `ingress.yaml`; reload with `ingress.reload`). The proxy serves the board under `/api/ingress/tasks/`, so **board front-end URLs (`ha-tasks.html`, `extras.js`, `footer.js`) must stay relative** (`api/...`, not `/api/...`). HA reaches the board only if the Windows firewall allows inbound TCP 3001 from the LAN.
 - **Gitea sync (off until configured):** `tools/task-gitea.js`; env `GITEA_URL`, `GITEA_TOKEN`, `GITEA_WEBHOOK_SECRET` in `services/ha-task-server/.env`; linked tasks have source `gitea:<owner>/<repo>#<n>`.
