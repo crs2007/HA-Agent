@@ -5,7 +5,7 @@ The **trigger** part of the loop-engineering model (see
 These turn manual agent workflows into real loops that start on their own.
 
 Because the agents depend on **local** MCP servers (`ha-mcp` → `homeassistant.local`,
-`mssql` → local SQL Server, `github`), the trigger must run **on Sharon's PC** — not as a
+the task board REST API → `localhost:3001`, `github`), the trigger must run **on Sharon's PC** — not as a
 cloud routine, which can't reach the local network.
 
 ## Reviver health sweep
@@ -40,8 +40,8 @@ pwsh -File tools/scheduled/register-task.ps1 -Remove
 ## Watchman → Tix board sweep
 
 A **weekly** loop that runs a Watchman report and opens NEW **Tix board tasks** (the
-`mssql` server — the items on the `:3001` Pipeline page) for findings not already tracked.
-Read-only on Home Assistant; its only writes are board `task_create` calls (dedup'd, so it
+board REST API at `:3001`, via `tools/board.js`) for findings not already tracked.
+Read-only on Home Assistant; its only writes are board create calls (`tools/board.js create`) (dedup'd, so it
 never creates a duplicate of an existing task). Distinct from the GitHub-targeted health
 sweep above — this one feeds the Tix board, not the repo.
 
@@ -107,7 +107,7 @@ pwsh -File tools/scheduled/register-housekeeper-board-task.ps1   # install the t
 
 A **weekly** loop that surveys the self-hosted stack for available upgrades and opens a Tix
 board task — carrying a researched upgrade plan — for anything not already tracked. Strictly
-**detect-and-plan**: read-only on every system, and the only writes are board `task_create`
+**detect-and-plan**: read-only on every system, and the only writes are board create
 calls. Nothing is upgraded, restarted or snapshotted by the run; Sharon applies the upgrade
 behind the normal human-review gate.
 

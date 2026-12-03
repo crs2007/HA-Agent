@@ -109,9 +109,9 @@ specifically to suppress it. The menu codes are `quick_commands` now: `/wr` on
 
 ## What this does not replace
 
-- **The task board.** Tasks stay in SQL Server `TaskManager`, reached over the
-  `mssql` MCP server for reads and `http://host.docker.internal:3001/api/tasks`
-  for writes (the `task_create` MCP tool is broken — see `AGENTS.md`).
+- **The task board.** Tasks stay in SQL Server `TaskManager`, reached ONLY through
+  the board REST API at `http://host.docker.internal:3001` for reads and writes
+  (CLI: `/opt/repo/tools/board.js`). No SQL / `mssql` MCP for board work — see `AGENTS.md`.
   Hermes' own Kanban is not adopted.
 - **`proxmox` and `immich` MCP.** Host-only runtimes (a Python venv and a dotnet
   project on `E:\`) with no container equivalent. That work stays in Claude Code

@@ -105,7 +105,7 @@ Only count tasks that exist — an empty board is reported as N/A, not 100 %.
 
 Tix follows this deterministic sequence for AT:
 
-1. **Fetch ALL tasks** using MCP `task_list()` (no filter). Store as `all_tasks`.
+1. **Fetch ALL tasks** with `GET /api/tasks` (no filter). Store as `all_tasks`.
 2. **Identify candidates:** filter `all_tasks` where `status = open` AND `agent = unassigned`.
    Call this `candidates`.
 3. **Surface criticals first:** For each `candidate` where `severity = critical`:
@@ -125,22 +125,20 @@ Tix follows this deterministic sequence for AT:
    ```
 6. **Confirm:** Ask `{user_name}` for explicit `y/n` confirmation.
 7. **Write atomically:** Merge `candidates` back into `all_tasks` (replace by ID). Then
-   call MCP `task_bulk_import({ tasks: all_tasks })`.
+   send `PUT /api/tasks` with the full `all_tasks` array (or one `PUT /api/tasks/:id` per candidate).
    **Never import only the candidate subset** — that would wipe other tasks.
-8. **Confirm result:** Call MCP `task_stats()` and display updated counts.
+8. **Confirm result:** Call `GET /api/tasks/stats` and display updated counts.
 
 ---
 
 ## 7. Cleanup Algorithm (CL)
 
-1. Fetch all tasks via MCP `task_list()`.
+1. Fetch all tasks via `GET /api/tasks`.
 2. Identify candidates: `status` is `done` OR `dismissed`, AND
    `updated_at` is more than 7 days before now (compare ISO timestamps).
 3. Display count and table of candidates to `{user_name}`.
 4. Ask for explicit `y/n` confirmation.
-5. On yes: call MCP `task_archive({ id, archived_reason: "cleanup" })` for each candidate.
-   For 3+ candidates, prefer MCP `task_bulk_import({ tasks: full_remaining_array })` after
-   removing the archived candidates from the full array (more atomic).
+5. On yes: call `POST /api/tasks/:id/archive` `{ archived_reason: "cleanup" }` for each candidate.
 
 ---
 
@@ -186,8 +184,8 @@ with `docker start ha-task-server`.
 
 ## Board extensions (migrations 16 and 17, 2026-11-29)
 
-- **Blocked by:** MCP `task_set_blockers`; `task_get` returns `blocked_by`. Do not implement a task with an open blocker. REST `GET /api/tasks/links`, `PUT /api/tasks/:id/blocked-by`.
-- **Due dates:** MCP `task_set_due`; `task_get` returns `due_date`. REST `/api/x/due`.
+- **Blocked by:** `PUT /api/tasks/:id/blocked-by`; `GET /api/tasks/:id` returns `blocked_by`, `GET /api/tasks/links` lists all. Do not implement a task with an open blocker. Blocked on something outside the board: `POST /api/tasks/:id/block`.
+- **Due dates:** `PUT /api/x/due/:id`; `GET /api/tasks/:id` returns `due_date`, `GET /api/x/due` lists all.
 - **Templates and recurring tasks:** `/api/x/templates`; recurring tasks have source `recurring:<template_id>`.
 - **Checklists:** `- [ ]` lines in plan, description or notes.
 - **Search, saved views, history, agent cost, analytics:** `/api/x/search|views|history/:id|cost/:id|analytics`.

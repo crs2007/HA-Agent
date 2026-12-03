@@ -56,7 +56,7 @@ Hermes' own writable state (memories, sessions, skills it authors) lives under
 - **Home Assistant OS** on Proxmox VM 102 (node `HOME-LAB`, 2 vCPU / 12 GB RAM).
 - **Location:** Hod HaSharon, Israel · **Timezone:** Asia/Jerusalem
 - **Scale:** ~121 automations, ~107 scripts, ~3,600 entities, ~363 devices, 14 areas
-- **Language:** Hebrew primary, English secondary
+- **Language:** Hebrew primary, English secondary — but automation & script names (`alias`) are **English only, no emoji, prefixed with the Area** (e.g. `Outdoor Hallway Doorbell TV Popup`), with the matching registry area
 
 ### Network
 
@@ -83,7 +83,7 @@ Indoor is SLZB-06M on topic `zigbee2mqtt`; outdoor is SLZB-06 on topic
 | `ha-mcp` | Primary Home Assistant control, ~96 tools. Native HTTP — no proxy. |
 | `homeassistant` | HA's own MCP endpoint (Assist pipeline). Narrow fallback. |
 | `github` | Issues and PRs on the config repo. |
-| `mssql` | The `TaskManager` task board. |
+| `mssql` | The `TaskManager` DB. **Not for board work**: the board is REST-only (see below). |
 | `tavily`, `context7` | Web search and library documentation. |
 
 **Not available in this container:** `proxmox` and `immich` are host-only runtimes
@@ -125,14 +125,20 @@ These are load-bearing. The `ha-coding-conventions` skill has the full detail.
 
 ## The task board
 
-The board is SQL Server (`TaskManager`), reached two ways:
+The board is read **and** written only through its REST API at
+`http://host.docker.internal:3001` (`ha-task-server` container). Never use the
+`mssql` MCP (`task_*`, `execute_query`, `execute_statement`, `run_sql_file`) or any
+SQL against the `TaskManager` DB for board work.
 
-- **Reads** — the `mssql` MCP server: `task_list`, `task_get`, `task_stats`.
-- **Writes** — `POST http://host.docker.internal:3001/api/tasks`.
+- Read: `GET /api/tasks[?status=&agent=&severity=&category=&q=]`, `GET /api/tasks/:id`
+  (includes `due_date`, `blocked_by`), `GET /api/tasks/stats`.
+- Write: `POST /api/tasks`, `PUT /api/tasks/:id` (use `notes_append` for progress
+  notes), `POST /api/tasks/:id/block` (waiting on something outside the board),
+  `POST /api/tasks/:id/archive`.
+- Full endpoint list: the `ha-task-pipeline` skill, §8.
 
-The `task_create` MCP tool is broken: it throws NOT-NULL errors on `model` and
-`log_count`. Use the REST endpoint for creation. This is a known defect, not
-something to work around by guessing at column values.
+If the API can't do what you need, say whether it's a **gap in an existing API** or a
+**missing API**, file a `Task API:` feature task, and work around it via the API.
 
 ---
 

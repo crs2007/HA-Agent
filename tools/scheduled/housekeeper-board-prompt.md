@@ -7,24 +7,27 @@ contract exactly and stop when it is satisfied.
    `{communication_language}`).
 2. Read `_bmad/bmm/agents/ha-reviver.md`, `_bmad/bmm/knowledge/ha-system-overview.md`,
    and `_bmad/bmm/checklists/reviver-workflow.md`.
-3. Confirm the Tix board is reachable via the `mssql` MCP server (`task_list`) before
-   creating anything.
+3. Confirm the Tix board is reachable via its REST API (`node tools/board.js stats` with
+   Bash) before creating anything. The board is read and written ONLY through the REST
+   API (`tools/board.js`). Never use the `mssql` MCP or any SQL against the TaskManager DB.
 
 ## Goal contract
 - **End state:** Every NEW HA-Housekeeper finding group has exactly one tracking **task on
-  the Tix board** (the `mssql` server). No duplicates of anything already on the board,
+  the Tix board** (REST API at :3001). No duplicates of anything already on the board,
   from ANY source (Watchman tasks included). A run summary is printed at the end.
 - **Evidence:** (1) the output of `node tools/scheduled/housekeeper-findings.js` (run it
-  with Bash; it prints JSON), and (2) `mssql` `task_list` to learn what already exists and
-  to verify each created task.
+  with Bash; it prints JSON), and (2) `node tools/board.js list` to learn what already
+  exists and `node tools/board.js get T0xx` to verify each created task.
 - **Constraints (hard):**
   - **READ-ONLY on Home Assistant.** The collector script is your only contact with
     Housekeeper. Do NOT call any HA service, and never send Housekeeper `plan_*`,
     `ignore`, `mark_*` or `*_set` commands. Do NOT run `tools/push_dashboard.js`. Do NOT
     edit any local file.
-  - **Your only writes are to the Tix board** via the `mssql` `task_create` tool. No
-    GitHub writes. No HA writes.
-  - **Dedup is mandatory ("if not exists").** Call `task_list` and build the set of
+  - **Your only writes are to the Tix board** via `node tools/board.js create <file.json>`
+    (POST /api/tasks). Write each body as a UTF-8 JSON file in the system temp folder using a Bash heredoc (Edit/Write are disabled)
+    (e.g. `$TEMP/hk-task-1.json`) so Hebrew text survives. That temp file is the only file you
+    may write. No GitHub writes. No HA writes.
+  - **Dedup is mandatory ("if not exists").** Call `node tools/board.js list` and build the set of
     existing tasks across ALL sources and ALL statuses (open, in-progress, planned, done,
     dismissed, ignored; you may skip `archived`). A group is a duplicate if ANY such task:
     (a) contains the group's `dedup_key` in its description, OR (b) names the same
@@ -37,7 +40,7 @@ contract exactly and stop when it is satisfied.
   - One task per group (the collector groups by root cause: all objects referencing the
     same missing entity are one group). List every affected object and its `locations`
     in the description.
-- **task_create fields:** set `source: "housekeeper"` on every task. Put the group's
+- **Create fields (JSON body):** set `source: "housekeeper"` on every task. Put the group's
   `dedup_key` on its own line in `description` (e.g. `dedup_key: hk:broken_reference:light.x`)
   so next week's matching is exact. Severity: `problem` (not-loaded config entries /
   outages) = `high`; `broken_reference` = `medium`; `unused` = `low`. Category from the
@@ -55,7 +58,7 @@ contract exactly and stop when it is satisfied.
 
 ## Fail-fast
 If the collector exits non-zero (auth failure, integration missing, empty snapshot) or the
-`mssql` board is unreachable: print a clear one-line failure with the cause and **exit
+board API is unreachable (`tools/board.js` exits 1): print a clear one-line failure with the cause and **exit
 without creating anything**. If `preliminary` is true in the collector output, also stop and
 report (the scan is still warming up). A failed sweep that reports cleanly is correct; a
 sweep that guesses or partially writes is not.
@@ -63,5 +66,5 @@ sweep that guesses or partially writes is not.
 ## Summary (always print last)
 A table grouped by severity, plus counts:
 `N new tasks created, D duplicates skipped, W remaining over budget`,
-listing the new task IDs (T0xx) returned by `task_create`, and a HANDOFF line:
+listing the new task IDs (T0xx) returned by `board.js create`, and a HANDOFF line:
 `HANDOFF → ha-task-manager: {N} new housekeeper tasks on the board to triage`.

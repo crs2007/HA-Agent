@@ -8,8 +8,9 @@ exactly and stop when it is satisfied.
 2. Read `_bmad/bmm/knowledge/ha-system-overview.md` for the stack layout (which service
    runs on which host / VM / LXC).
 3. Confirm Home Assistant is reachable via the `ha-mcp` MCP server before doing anything.
-4. Confirm the Tix board is reachable via the `mssql` MCP server (`task_list`) before
-   creating anything.
+4. Confirm the Tix board is reachable via its REST API (`node tools/board.js stats` with
+   Bash) before creating anything. The board is read and written ONLY through the REST
+   API (`tools/board.js`). Never use the `mssql` MCP or any SQL against the TaskManager DB.
 
 ## Goal contract
 
@@ -34,7 +35,8 @@ exactly and stop when it is satisfied.
     - otherwise, `current_version` < `store_version` → an ordinary add-on update.
     ha-mcp is the server every agent here depends on, so treat a multi-version gap as
     **high** severity, not medium.
-  - `task_list` via `mssql` — to dedup, and to verify each task you create.
+  - `node tools/board.js list` — to dedup; `node tools/board.js get T0xx` to verify each
+    task you create.
 
 - **Constraints (hard):**
   - **READ-ONLY on every system.** You may read versions and release notes. You may NOT:
@@ -42,8 +44,10 @@ exactly and stop when it is satisfied.
     down anything, take or roll back a Proxmox snapshot, call `execute_vm_command`, change
     any HA state/config/dashboard, or write to Pi-hole. Detecting and planning is the whole
     job; Sharon applies the upgrade behind the normal human-review gate.
-  - **Your only writes are to the Tix board** via the `mssql` `task_create` tool. No GitHub
-    writes. No HA writes. No local file edits.
+  - **Your only writes are to the Tix board** via `node tools/board.js create <file.json>`
+    (POST /api/tasks). Write each body as a UTF-8 JSON file in the system temp folder using a Bash heredoc (Edit/Write are disabled)
+    (e.g. `$TEMP/up-task-1.json`); that is the only file you may write. No GitHub writes. No
+    HA writes. No other local file edits.
   - ⚠️ **Never touch Pi-hole's blocklists or allowlists.** `oref.org.il` (rocket sirens) is
     allowlisted and is life-safety critical. This run has no reason to write to Pi-hole at
     all — read the version and nothing else.
@@ -94,7 +98,7 @@ a speculative task.
 
 ## Dedup — mandatory, before any create
 
-Call `task_list` and build the set of existing tasks across **all** statuses except
+Call `node tools/board.js list` and build the set of existing tasks across **all** statuses except
 `archived`. Match on the **component name in the task title**, not on exact title text.
 
 - A **non-terminal** task already exists for that component (`open` / `in-progress` /
@@ -107,7 +111,7 @@ Call `task_list` and build the set of existing tasks across **all** statuses exc
 This is what keeps the board from filling up: a component already being tracked never gets
 a second task.
 
-## task_create fields
+## Create fields (JSON body for `board.js create`)
 
 - `title`: `Upgrade <Component>: <current> → <latest>` — e.g. `Upgrade Immich: 2.7.5 → 3.0.3`.
   The component name **must** appear in the title; next week's dedup depends on it.
@@ -125,7 +129,7 @@ a second task.
 
 ## Fail-fast
 
-If `ha-mcp` / Home Assistant is unreachable, or the `mssql` board is unreachable: print a
+If `ha-mcp` / Home Assistant is unreachable, or the board API is unreachable (`tools/board.js` exits 1): print a
 clear one-line failure with the cause and **exit without creating anything**. A failed sweep
 that reports cleanly is correct; a sweep that guesses or partially writes is not.
 

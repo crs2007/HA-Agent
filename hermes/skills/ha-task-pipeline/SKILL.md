@@ -116,7 +116,7 @@ Only count tasks that exist — an empty board is reported as N/A, not 100 %.
 
 Tix follows this deterministic sequence for AT:
 
-1. **Fetch ALL tasks** using MCP `task_list()` (no filter). Store as `all_tasks`.
+1. **Fetch ALL tasks** with `GET /api/tasks` (no filter). Store as `all_tasks`.
 2. **Identify candidates:** filter `all_tasks` where `status = open` AND `agent = unassigned`.
    Call this `candidates`.
 3. **Surface criticals first:** For each `candidate` where `severity = critical`:
@@ -136,54 +136,50 @@ Tix follows this deterministic sequence for AT:
    ```
 6. **Confirm:** Ask Sharon for explicit `y/n` confirmation.
 7. **Write atomically:** Merge `candidates` back into `all_tasks` (replace by ID). Then
-   call MCP `task_bulk_import({ tasks: all_tasks })`.
+   send `PUT /api/tasks` with the full `all_tasks` array (or one `PUT /api/tasks/:id` per candidate).
    **Never import only the candidate subset** — that would wipe other tasks.
-8. **Confirm result:** Call MCP `task_stats()` and display updated counts.
+8. **Confirm result:** Call `GET /api/tasks/stats` and display updated counts.
 
 ---
 
 ## 7. Cleanup Algorithm (CL)
 
-1. Fetch all tasks via MCP `task_list()`.
+1. Fetch all tasks via `GET /api/tasks`.
 2. Identify candidates: `status` is `done` OR `dismissed`, AND
    `updated_at` is more than 7 days before now (compare ISO timestamps).
 3. Display count and table of candidates to Sharon.
 4. Ask for explicit `y/n` confirmation.
-5. On yes: call MCP `task_archive({ id, archived_reason: "cleanup" })` for each candidate.
-   For 3+ candidates, prefer MCP `task_bulk_import({ tasks: full_remaining_array })` after
-   removing the archived candidates from the full array (more atomic).
+5. On yes: call `POST /api/tasks/:id/archive` `{ archived_reason: "cleanup" }` for each candidate.
 
 ---
 
 ## 8. Task Operations Quick Reference
 
-### Primary: mssql MCP tools (use these — no server process required)
+### REST API: the ONLY board interface
 
-| MCP Tool | Purpose | Required params | Optional params |
-|----------|---------|-----------------|-----------------|
-| `task_list` | List/filter tasks | — | status, agent, severity, category, q |
-| `task_get` | Fetch one task | id | — |
-| `task_create` | Create task, auto-assigns ID | title | description, severity, category, status, agent, model, source, plan, notes |
-| `task_update` | Partial update (omitted = unchanged) | id | any other field |
-| `task_archive` | Move to archive | id | archived_reason (manual\|cleanup\|bulk-replace) |
-| `task_delete` | Hard-delete | id | — — **avoid, prefer task_archive** |
-| `task_stats` | Pipeline health counts + breakdowns | — | — |
-| `task_bulk_import` | Atomic replace all tasks | tasks (array) | — |
-| `task_archive_list` | List archived tasks | — | — |
-| `task_audit` | Column-level audit trail | task_id | — |
+⛔ Read and write the board only through this API. Never use the `mssql` MCP or any SQL
+against the TaskManager DB. If the API can't do something, call it a **gap in an existing API**
+or a **missing API**, file a `Task API:` feature task, and work around it via the API.
 
-### Fallback: REST API (use when MCP unavailable; also powers the web UI)
-
-**Default URL:** `http://localhost:3001` — served by the always-on `ha-task-server` Docker
-container (auto-starts with Docker Desktop; no manual start needed). If it's down, bring it back
-with `docker start ha-task-server`.
+**URL from this container:** `http://host.docker.internal:3001` (from the Windows host:
+`http://localhost:3001`), served by the always-on `ha-task-server` Docker container.
+CLI wrapper (repo is mounted read-only at `/opt/repo`): `TASK_BOARD_URL=http://host.docker.internal:3001 node /opt/repo/tools/board.js …`.
 
 | Verb | Path | Purpose |
 |------|------|---------|
 | GET | `/api/tasks` | All tasks. Supports `?status=`, `?agent=`, `?severity=`, `?category=`, `?q=` |
 | GET | `/api/tasks/stats` | Summary: total, active, critical_open, unassigned, by_status/severity/agent/category |
+| GET | `/api/tasks/:id` | One task, including `due_date` and `blocked_by`. |
 | POST | `/api/tasks` | Create. `title` required. Enum validation enforced. |
-| PUT | `/api/tasks/:id` | Update single task. Enum validation enforced. |
-| DELETE | `/api/tasks/:id` | Hard-delete (prefer archive via CL instead). |
-| PUT | `/api/tasks` | Bulk replace entire array. Used by AT and CL. |
+| PUT | `/api/tasks/:id` | Partial update. **`notes_append`** adds a note atomically. Use it for progress notes. |
+| POST | `/api/tasks/:id/block` | Temporarily blocked on something outside the board `{reason, days?: 7, until?}`: sets the re-check due date + `[BLOCKED until …]` note. |
+| PUT | `/api/tasks/:id/blocked-by` | Blocked by other tasks `{depends_on: ["T001"]}`. |
+| POST | `/api/tasks/:id/archive` | Archive `{archived_reason: manual\|cleanup\|bulk-replace}`. |
+| POST | `/api/tasks/:id/solution` | Save a solution `{solution, provider, model?, status}`. |
+| PUT | `/api/x/due/:id` | Set/clear due date `{due_date: 'YYYY-MM-DD' \| null}`. |
+| GET | `/api/x/history/:id` | Column-level audit trail. |
+| GET | `/api/x/search?q=` | Search active + archived tasks. |
+| GET | `/api/backups` | Archived tasks; restore with `POST /api/backups/:name/restore`. |
+| DELETE | `/api/tasks/:id` | Soft delete (prefer archive). |
+| PUT | `/api/tasks` | Bulk replace entire array (fetch the full array first). |
 
