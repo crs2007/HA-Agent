@@ -81,6 +81,18 @@ The Tix task pipeline is backed by the **TaskManager** SQL Server DB (`SQLSERVER
     - ⚠️ The host orchestrator on `:3002` (`node launch.js`) is **not** containerized — restart it separately for backend changes (`server.js`, `providers.js`, `agents.js`, `handoff.js`, `db.js`).
   - `tools/task-server.js` selects its DB driver by env: TCP `mssql` when `MSSQL_SERVER` is set (container), else named-pipe `msnodesqlv8` (Windows host, original behavior).
 
+### Task Board Access Rules (mandatory for every agent and session)
+
+1. **Read the board through the REST API only** (`http://localhost:3001/api/...`). Do not query it with SQL or the `mssql` MCP `execute_query` / `task_*` tools.
+2. **Write to the board through the REST API only**: `PUT /api/tasks/:id`, `POST /api/tasks/:id/solution`, and the other documented endpoints. **Never change the board by calling SQL Server directly**, whether by `sqlcmd`, `execute_statement`, `run_sql_file` or ad-hoc scripts. Schema or permission migrations are a separate, explicitly approved DBA action, not board work.
+3. **Report API gaps.** If the task needs something the API can't do, say which it is:
+   - *Gap in an existing API*: the endpoint exists but lacks a field, filter or behaviour.
+   - *Missing API*: no endpoint exists. Check the `/api/x/*` extension routes in `tools/task-extras.js` first, because due dates and history live there.
+
+   Endpoint list: `_bmad/bmm/knowledge/task-management.md` §8. Use `notes_append` for progress notes and `POST /api/tasks/:id/block` for "waiting on something outside the board, re-check in N days".
+
+   Then create a board task for it (category `feature`, agent `ha-developer`, title prefixed `Task API:`) and work around it using only the API. Do not fall back to SQL.
+
 ## Loop Engineering
 
 Repeatable work should run as **loops**, not hand-typed prompts. This project is already a hand-built agent harness with 5 of the 6 loop parts (written-down context, tool reach, an independent Reviewer, and the Tix board as on-disk state); the missing part is a **trigger**. The PR pipeline (Reviver → Developer → Reviewer → Sharon) *is* a loop — just human-paced.

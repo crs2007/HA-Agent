@@ -405,11 +405,114 @@ app.get('/api/tasks/:id', async (req, res) => {
       .execute('dbo.usp_Task_GetById');
     if (result.recordset.length === 0)
       return res.status(404).json({ error: 'Not found' });
-    res.json(rowToTask(result.recordset[0]));
+    res.json({ ...rowToTask(result.recordset[0]), ...(await getTaskExtras(db, req.params.id)) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
+
+// due_date + blocked_by for one task — the same shape the mssql MCP task_get returns.
+async function getTaskExtras(db, id) {
+  const links = await db.request().input('id', sql.VarChar(8), id)
+    .query('SELECT depends_on_id AS id, is_open FROM dbo.vw_TaskLinks WHERE task_id = @id ORDER BY depends_on_id');
+  const due = await db.request().input('id', sql.VarChar(8), id)
+    .query('SELECT CONVERT(CHAR(10), due_date, 23) AS due_date FROM dbo.TaskDue WHERE task_id = @id');
+  return { due_date: due.recordset[0]?.due_date ?? null, blocked_by: links.recordset };
+}
+
+// ============================================================================
+// POST /api/tasks/:id/archive  { archived_reason?: manual|cleanup|bulk-replace }
+// Moves the task to TasksArchive (restore: POST /api/backups/<name>/restore).
+// MUST be registered before /api/tasks/:id.
+// ============================================================================
+const ARCHIVE_REASONS = ['manual', 'cleanup', 'bulk-replace'];
+app.post('/api/tasks/:id/archive', async (req, res) => {
+  const reason = req.body?.archived_reason ?? 'manual';
+  if (!ARCHIVE_REASONS.includes(reason))
+    return res.status(400).json({ error: `archived_reason must be one of ${ARCHIVE_REASONS.join('|')}` });
+  try {
+    const db = await getPool();
+    await db.request()
+      .input('id',              sql.VarChar(8),     req.params.id)
+      .input('archived_reason', sql.NVarChar(100), reason)
+      .execute('dbo.usp_Task_Archive');
+    res.json({ id: req.params.id, archived: true, archived_reason: reason });
+  } catch (e) {
+    if (e.number === 50002) return res.status(404).json({ error: 'Not found' });
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ============================================================================
+// POST /api/tasks/:id/block  { reason, until?: 'YYYY-MM-DD', days?: 7 }
+// Temporarily blocked on something outside the board (a part on order, a
+// physical test). Sets the due date to the re-check date (default 7 days) and
+// appends a "[BLOCKED until …]" note — the board shows it as overdue once the
+// date passes. Unblock: PUT /api/x/due/:id {due_date:null} + a note.
+// Task-to-task blockers use PUT /api/tasks/:id/blocked-by instead.
+// ============================================================================
+app.post('/api/tasks/:id/block', async (req, res) => {
+  const { reason, until, days } = req.body || {};
+  if (!reason || !String(reason).trim()) return res.status(400).json({ error: 'reason is required' });
+  let date = until;
+  if (date == null) {
+    const n = days == null ? 7 : Number(days);
+    if (!Number.isInteger(n) || n < 1 || n > 365) return res.status(400).json({ error: 'days must be 1-365' });
+    date = new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date)))
+    return res.status(400).json({ error: 'until must be YYYY-MM-DD' });
+  try {
+    const db = await getPool();
+    await db.request()
+      .input('task_id',  sql.VarChar(8),  req.params.id)
+      .input('due_date', sql.VarChar(10), date)
+      .execute('dbo.usp_TaskDue_Set');
+    const today = new Date().toISOString().slice(0, 10);
+    const row = await appendNotes(db, req.params.id,
+      `[BLOCKED until ${date}, set ${today}] ${String(reason).trim()} - re-check on ${date}.`, {});
+    if (!row) return res.status(404).json({ error: 'Not found' });
+    res.json({ ...rowToTask(row), ...(await getTaskExtras(db, req.params.id)) });
+  } catch (e) {
+    if (e.number === 50002) return res.status(404).json({ error: 'Not found' });
+    if (e.number >= 50000) return res.status(400).json({ error: e.message });
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Appends text to a task's notes atomically: the row is locked (UPDLOCK) from
+// the read until usp_Task_Update commits, so concurrent appends never lose text.
+// `fields` are other usp_Task_Update inputs (already resolved, null = unchanged).
+async function appendNotes(db, id, text, fields) {
+  const tx = new sql.Transaction(db);
+  await tx.begin();
+  try {
+    const cur = await new sql.Request(tx).input('id', sql.VarChar(8), id)
+      .query('SELECT notes FROM dbo.Tasks WITH (UPDLOCK, HOLDLOCK) WHERE id = @id');
+    if (cur.recordset.length === 0) { await tx.rollback(); return null; }
+    const old = cur.recordset[0].notes || '';
+    const notes = old ? `${old}\n\n${text}` : text;
+    const r = await new sql.Request(tx)
+      .input('id',          sql.VarChar(8),          id)
+      .input('title',       sql.NVarChar(500),     fields.title       ?? null)
+      .input('description', sql.NVarChar(sql.MAX), fields.description ?? null)
+      .input('severity_id', sql.SmallInt,          fields.severity_id ?? null)
+      .input('category',    sql.NVarChar(50),      fields.category    ?? null)
+      .input('status_id',   sql.SmallInt,          fields.status_id   ?? null)
+      .input('agent',       sql.NVarChar(60),      fields.agent       ?? null)
+      .input('model',       sql.NVarChar(20),      fields.model       ?? null)
+      .input('source',      sql.NVarChar(500),     fields.source      ?? null)
+      .input('plan',        sql.NVarChar(sql.MAX), fields.plan        ?? null)
+      .input('log_count',   sql.Int,               fields.log_count   ?? null)
+      .input('notes',       sql.NVarChar(sql.MAX), notes)
+      .execute('dbo.usp_Task_Update');
+    await tx.commit();
+    return r.recordset[0] ?? null;
+  } catch (e) {
+    try { await tx.rollback(); } catch { /* already rolled back by SQL Server */ }
+    throw e;
+  }
+}
 
 // ============================================================================
 // POST /api/tasks  — create a new task (auto-assign ID)
@@ -648,11 +751,28 @@ app.put('/api/tasks', async (req, res) => {
 // Only fields present in req.body are passed as non-null to the SP;
 // absent fields pass null which the SP treats as "leave unchanged".
 // ============================================================================
+// `notes_append` (string) appends to notes atomically instead of replacing them;
+// it cannot be combined with `notes`.
 app.put('/api/tasks/:id', async (req, res) => {
   try {
     const body = req.body || {};
     const has  = key => Object.prototype.hasOwnProperty.call(body, key);
     const db   = await getPool();
+    if (has('notes_append')) {
+      if (has('notes')) return res.status(400).json({ error: 'Send notes or notes_append, not both' });
+      if (typeof body.notes_append !== 'string' || !body.notes_append.trim())
+        return res.status(400).json({ error: 'notes_append must be a non-empty string' });
+      const pick = key => has(key) ? body[key] : null;
+      const row = await appendNotes(db, req.params.id, body.notes_append.trim(), {
+        title: pick('title'), description: pick('description'), category: pick('category'),
+        agent: pick('agent'), model: pick('model'), source: pick('source'), plan: pick('plan'),
+        log_count: pick('log_count'),
+        severity_id: has('severity') ? SEVERITY_ID[body.severity] : null,
+        status_id:   has('status')   ? STATUS_ID[body.status]     : null,
+      });
+      if (!row) return res.status(404).json({ error: 'Not found' });
+      return res.json(rowToTask(row));
+    }
     const result = await db.request()
       .input('id',          sql.VarChar(8),          req.params.id)
       .input('title',       sql.NVarChar(500),     has('title')       ? body.title       : null)

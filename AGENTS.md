@@ -86,6 +86,12 @@ Agents don't call each other directly; Sharon orchestrates. Primary flow uses Gi
 
 Handoff note format: `HANDOFF → [target-agent]: [task description]`
 
+## Task Board Access Rules (mandatory)
+
+1. Read the board through the REST API only (`http://localhost:3001/api/...`), never via SQL or the `mssql` MCP.
+2. Write to the board through the REST API only. Never change the board by calling SQL Server directly (sqlcmd, execute_statement, run_sql_file, scripts).
+3. Report API gaps: a *gap in an existing API* (endpoint lacks a field, filter or behaviour) or a *missing API* (no endpoint). Create a `Task API:` feature task for it and work around it via the API, not SQL.
+
 ## Loop Engineering
 
 Run repeatable work as **loops**, not hand-typed prompts. This harness already has 5 of the 6

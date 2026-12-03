@@ -146,7 +146,9 @@ Tix follows this deterministic sequence for AT:
 
 ## 8. Task Operations Quick Reference
 
-### Primary: mssql MCP tools (use these — no server process required)
+> ⛔ **Board access rule (2026-12-02): REST API only.** Read and write the board via `http://localhost:3001/api/...` (section below). Never touch SQL Server directly for board work. The MCP table below is legacy reference only. If the API lacks a capability, classify it as a **gap in an existing API** or a **missing API**, create a `Task API:` feature task, and work around it via the API. Check the `/api/x/*` extension routes (Board extensions section below) before calling something missing.
+
+### Legacy: mssql MCP tools (do NOT use for board work; kept for reference)
 
 | MCP Tool | Purpose | Required params | Optional params |
 |----------|---------|-----------------|-----------------|
@@ -161,7 +163,7 @@ Tix follows this deterministic sequence for AT:
 | `task_archive_list` | List archived tasks | — | — |
 | `task_audit` | Column-level audit trail | task_id | — |
 
-### Fallback: REST API (use when MCP unavailable; also powers the web UI)
+### Primary: REST API (the only supported board interface)
 
 **Default URL:** `http://localhost:3001` — served by the always-on `ha-task-server` Docker
 container (auto-starts with Docker Desktop; no manual start needed). If it's down, bring it back
@@ -172,7 +174,13 @@ with `docker start ha-task-server`.
 | GET | `/api/tasks` | All tasks. Supports `?status=`, `?agent=`, `?severity=`, `?category=`, `?q=` |
 | GET | `/api/tasks/stats` | Summary: total, active, critical_open, unassigned, by_status/severity/agent/category |
 | POST | `/api/tasks` | Create. `title` required. Enum validation enforced. |
-| PUT | `/api/tasks/:id` | Update single task. Enum validation enforced. |
+| GET | `/api/tasks/:id` | One task, including `due_date` and `blocked_by` (same shape as MCP `task_get`). |
+| PUT | `/api/tasks/:id` | Update single task. Enum validation enforced. **`notes_append`** (string) appends a note atomically instead of replacing `notes`. Use it for every progress note. |
+| POST | `/api/tasks/:id/archive` | Archive, `{archived_reason: manual\|cleanup\|bulk-replace}`. Restore: `POST /api/backups/<name>/restore`. |
+| POST | `/api/tasks/:id/block` | Temporarily blocked on something outside the board (part on order, physical test): `{reason, days?: 7, until?: 'YYYY-MM-DD'}`. Sets the due date to the re-check date and appends a `[BLOCKED until …]` note. The board marks it overdue when the date passes. Unblock: `PUT /api/x/due/:id {due_date:null}` + a note. Blocked by another *task*: `PUT /api/tasks/:id/blocked-by`. |
+| POST | `/api/tasks/:id/solution` | Save a solution `{solution, provider, model?, status}`. |
+| PUT | `/api/x/due/:id` | Set/clear due date `{due_date: 'YYYY-MM-DD' \| null}`. |
+| GET | `/api/x/history/:id` | Column-level audit trail. |
 | DELETE | `/api/tasks/:id` | Soft delete: archived as `deleted`, restorable (prefer archive via CL). |
 | PUT | `/api/tasks` | Bulk replace entire array. Used by AT and CL. |
 
