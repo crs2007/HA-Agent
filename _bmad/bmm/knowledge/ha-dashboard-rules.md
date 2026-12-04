@@ -112,8 +112,8 @@ The person-tracker-card supports multiple visual themes:
 
 Use person-tracker-card for family member displays. It auto-detects companion app sensors (battery, activity, WiFi/mobile connection, distance). Supports Waze/Google Routes integration for travel time.
 
-## Animated Appliance Cards (since 2026-10-31)
-HACS **skyrotter/ha-appliance-electromenager-cards** (`custom:appliance-<kind>-card`, 79 kinds, English UI). Preferred card for any physical appliance. In use on `dashboard-mushroom`:
+## Animated Appliance Cards (since 2026-10-31, expanded 2026-12-04)
+HACS **skyrotter/ha-appliance-electromenager-cards** (`custom:appliance-<kind>-card`, 144 kinds as of v1.272.0, English UI). Preferred card for any physical appliance. The `il-*` cards below stay even where the library now has an equivalent (Sharon's decision 2026-12-04, because they're drawn from the real devices). Options reference: the card's `docs/cards/<kind>.md` in the repo. `ha_config_get_dashboard(describe=True)` can't inspect this bundle (memory limit). In use on `dashboard-mushroom`:
 
 | Device | Card | Views |
 |---|---|---|
@@ -121,9 +121,24 @@ HACS **skyrotter/ha-appliance-electromenager-cards** (`custom:appliance-<kind>-c
 | Stove (`switch.stove_safe`, no power sensor) | `appliance-hob-card` with `tap_action: toggle` | kitchen, Switches |
 | Freezer (Zigbee temp) | `appliance-drawer-freezer-card` | kitchen |
 | Shelly rollers ×6 | `appliance-roller-shutter-card` (`entity_power`, `travel_time: 20`, explicit `name` — unnamed falls back to "Roller shutter") | roller-shutters + room views |
-| Office / Parents ceiling fans | `appliance-ceiling-fan-card` (`*_safe` fan + light) inside the existing stack-in-card, speed chips kept | Lights, office, parents |
 | Office floor fan | `appliance-fan-card` (power + socket switch) | Switches, office |
+| Office Pi heat fan | `appliance-fan-card` (`switch.3ch_wifi_usb_switch_module_cbu_switch_1` as entity + switch, `oscillating: false`) | office |
 | HOME-LAB node | `appliance-server-rack-card` (`binary_sensor.node_home_lab_status`) | proxmox |
+| Proxmox guests VM102 / LXC 100, 101, 103 | `appliance-mini-pc-card` (status, cpu, ram, disk, `last_boot` uptime; `show_cpu/ram/disk: false` because the horseshoe gauges above show them; VM102 = `model: home_assistant_green` + Health extra tile) | proxmox |
+| Front door Nuki (`lock.front_door`) | `appliance-smart-lock-card` (unlatch + Lock 'n' Go buttons, battery, door contact `binary_sensor.0x00124b003002a229_contact`) | Home |
+| Blink (`alarm_control_panel.blink_front_outdoor`) | `appliance-alarm-keypad-card` | Cameras |
+| Balcony oven (`switch.zigbee_balcony_outlet_l1`, no power sensor) | `appliance-oven-card` (entity + switch, `confirm_always`) | Balcony |
+| TVs | `appliance-tv-card`: Living Room `media_player.samsung_q7_series_65` + `sensor.zigbee_living_room_tv_power/_energy` with controls/source/volume (replaced the Simpsons-GIF mini-media-player); Office `media_player.samsung_au7200_55_tv` (media-control kept below it); Bedroom `media_player.tv_khdr_shynh_2` + outlet switch/power/energy, `confirm_always` | Living-Room, office, parents |
+| LED strips | `appliance-led-strip-card`: Ofri bed + Lenny bed Zigbee controllers (`color_palette: true`), `light.shellyofficesmartled`, Govee `light.h6099` (`shape: bars`, TV backlight) | Lights, children, ofri, office |
+| Room climate | `appliance-room-climate-card`: Office (AWTRIX temp/humidity), Ofri, Parents bedroom (Zigbee T/H + battery). Replaced andy-temperature and template + mini-graph combos | office, ofri, parents |
+| Water meter `sensor.meter_8578_*` | `appliance-water-meter-card` (index = total, today = daily, leak = kitchen sink WD) above the trimmed month/forecast overview | Water Insights |
+| Rain sensor (`sensor.zigbee_rain_sensor_rainwater`, text `raining`) | `appliance-rain-gauge-card` + battery | Balcony |
+| Kitchen sink leak | `appliance-leak-detector-card` (+ battery) | kitchen, sensors |
+| SLZB-06M coordinator | `appliance-zigbee-coordinator-card` (`model: slzb06`, `binary_sensor.zigbee2mqtt_bridge_connected`, `slzb_06m_*` ethernet/restart/chip temps, bridge version) | System Monitor |
+
+**Deliberately not converted:** the doorbell, because `appliance-video-doorbell-card` only shows snapshots and the picture-entity tiles use `camera_view: live`. Also RIMERWORKD, a laptop with no power or ping sensor, so the laptop/desktop card would lose its CPU/RAM rows. Also the Echo mini-media-players (radio shortcuts), sensors, lights, plugs, and Office/Parents/Ofri/Lenny ceiling fans (`il-ceiling-fan-card`).
+
+**Layout rule:** tall appliance cards go on their own row. Don't put them inside a 2–4-wide horizontal-stack; pull them out below it.
 
 **Gaps filled locally — `il-appliance-cards`** (source `frontend/il-appliance-cards/`, same visual tokens as the library):
 - `il-shabbat-plate-card` — Shabbat plate (Shelly kitchen Shabbat outlet), Hebcal in/out, Shabbat-mode badge (kitchen)
