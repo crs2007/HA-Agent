@@ -18,7 +18,8 @@ Set up 2026-12-05. Follow-ups: board task **T344**.
 - **Vol-Up** while powering on → TWRP
 - **Vol-Down** while powering on → hacked fastboot
 - **Mute + Vol-Down** with USB connected → USBDL (unbrick port; never flash LK/Preloader/TEE)
-- The **mute button is also the power button** on this ROM.
+- The **mute button is also the power button** on this ROM, and it still toggles the **hardware mic cut**. If "Hey Jarvis" does nothing and VACA diagnostics show Mic Level 0, check `adb shell dumpsys audio | grep "mic mute"` — `FromSwitch=true` means the mic is hardware-muted; one press of the mute button fixes it (2026-12-05 root cause).
+- Voice tuning set 2026-12-05: mic gain +6, wake sound "Ding", engine openwakeword, threshold 6. `switch.vaca_..._on_screen_diagnostics` shows live mic level + wake score.
 
 ### Backup / rollback
 - Raw stock partition dump (sha256-verified): `E:\EchoShow\backup\stock-NS65751-8851\` (+ `SHA256SUMS.txt`). Contains device-unique keys (`persist`, `kb`, `dkb`) — **never commit or share**.
