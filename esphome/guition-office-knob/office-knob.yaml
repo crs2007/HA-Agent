@@ -26,7 +26,7 @@ substitutions:
   ha_base: "http://homeassistant.local:8123"         # for album-art proxy URLs
   # ---- Media (Auto): the three office players the Media screen can follow ----
   mp_arylic: media_player.arylic_a30
-  mp_echo: media_player.sharon_s_echo_show_5_2nd_gen
+  mp_echo: media_player.vaca_amzn_echo_show_5_2nd_generation_d76e_media_player  # Echo Show jailbroken 2026-12-05 (VACA)
   mp_tv: media_player.office_tv_3
   # ---- Controls tiles ----
   fan_entity: fan.ceiling_fan_light                  # ctl0 Ceiling Fan
