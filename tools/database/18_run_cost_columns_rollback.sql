@@ -8,6 +8,21 @@
 USE TaskManager;
 GO
 
+-- Restore the 11_agent_runs_handoffs.sql run-list columns.
+CREATE OR ALTER PROCEDURE chat.usp_Run_List
+    @limit INT = 50
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SELECT TOP (@limit)
+        run_id, conversation_id, chain_id, agent, provider, model, mode,
+        servers, tool_calls, tool_errors, hit_max_turns, fabricated,
+        input_tokens, output_tokens, verdict, note, created_at
+    FROM chat.AgentRuns
+    ORDER BY created_at DESC;
+END
+GO
+
 -- Restore the 14_telemetry.sql procedure signature.
 CREATE OR ALTER PROCEDURE chat.usp_Run_Record
     @conversation_id UNIQUEIDENTIFIER = NULL,

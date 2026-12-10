@@ -75,3 +75,20 @@ BEGIN
     SELECT @id AS run_id;
 END
 GO
+
+-- Expose the new columns through GET /api/runs (read side of cost-per-task).
+-- Body mirrors 11_agent_runs_handoffs.sql plus the four new columns.
+CREATE OR ALTER PROCEDURE chat.usp_Run_List
+    @limit INT = 50
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SELECT TOP (@limit)
+        run_id, conversation_id, chain_id, agent, provider, model, mode,
+        servers, tool_calls, tool_errors, hit_max_turns, fabricated,
+        input_tokens, output_tokens, verdict, note, created_at,
+        cache_read_tokens, cache_write_tokens, cost_usd, task_id
+    FROM chat.AgentRuns
+    ORDER BY created_at DESC;
+END
+GO
