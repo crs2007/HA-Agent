@@ -204,11 +204,22 @@ function cliTiming(obj) {
   const out = {};
   if (Number.isFinite(wall)) out.cliDurationMs = wall;
   if (Number.isFinite(api))  out.cliApiDurationMs = api;
-  // Client-side cost estimate. NOTE: in warm-pool mode the CLI session spans
-  // several turns, so this may be cumulative for the process, not per run.
+  // Client-side cost estimate. Per run in one-shot mode; in warm-pool mode it is
+  // the session's running total, which WarmProc.turn() converts via turnCost().
   const cost = Number(obj.total_cost_usd);
   if (Number.isFinite(cost)) out.costUsd = cost;
   return out;
+}
+
+// Streaming-input sessions report total_cost_usd cumulatively across turns
+// (Agent SDK cost-tracking docs), so one turn's cost = current − previous total.
+// A total that went DOWN means the session reset (/clear) — the new total is
+// then this turn's cost; a zeroed total (crashed session) is unknown → null.
+function turnCost(prevTotal, total) {
+  if (!Number.isFinite(total)) return { cost: null, total: prevTotal };
+  if (total === 0 && prevTotal > 0) return { cost: null, total: prevTotal };
+  if (total < prevTotal) return { cost: total, total };
+  return { cost: Math.round((total - prevTotal) * 1e6) / 1e6, total };
 }
 
 // ── One-shot mode (default): spawn `claude --print` per run ──────────────────
@@ -298,6 +309,7 @@ class WarmProc {
     this.mcpConfig = mcpConfig;
     this.key = key;
     this.turns = 0;
+    this.costTotal = 0;           // last cumulative total_cost_usd (see turnCost)
     this.dead = false;
     this._q = [];                 // parsed objs buffered ahead of a consumer
     this._waiters = [];           // resolvers awaiting the next obj
@@ -369,6 +381,13 @@ class WarmProc {
         if (obj.type === 'result') {
           usage = obj.usage || null;
           timing = cliTiming(obj);
+          // total_cost_usd is the session's running total here, so a run's cost
+          // is the increase since the previous turn (warm-up turns included).
+          if (timing.costUsd != null) {
+            const { cost, total } = turnCost(this.costTotal, timing.costUsd);
+            this.costTotal = total;
+            if (cost == null) delete timing.costUsd; else timing.costUsd = cost;
+          }
           if (obj.is_error || (obj.subtype && obj.subtype !== 'success')) note = obj.subtype || 'error';
           break;
         }
@@ -532,4 +551,4 @@ async function* runClaudeCode(opts) {
   else yield* runClaudeCodeOneShot(opts);
 }
 
-module.exports = { runClaudeCode, probeClaudeCli, shutdownWarmPool };
+module.exports = { runClaudeCode, probeClaudeCli, shutdownWarmPool, turnCost };

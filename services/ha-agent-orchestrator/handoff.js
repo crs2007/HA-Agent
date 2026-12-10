@@ -118,7 +118,33 @@ function tierForRosterModel(label) {
   return 'balanced';
 }
 
+// Board task a run works on (chat.AgentRuns.task_id → cost per finished task).
+// Board IDs are T + 3-5 digits (VARCHAR(8)); \b keeps T3640 from matching T364.
+const TASK_ID_RE = /\bT\d{3,5}\b/;
+
+/** First board task ID mentioned in the text (e.g. 'T364'), or null. */
+function parseTaskId(text) {
+  const m = String(text || '').match(TASK_ID_RE);
+  return m ? m[0] : null;
+}
+
+/** An explicitly supplied task ID (e.g. ?task=t364) if well formed, else null. */
+function normalizeTaskId(v) {
+  const s = String(v || '').trim().toUpperCase();
+  return /^T\d{3,5}$/.test(s) ? s : null;
+}
+
+/**
+ * Task ID to record for one hop of a chain: the hop's own prompt wins (a
+ * handoff may move to a different task); otherwise the chain's task, so a
+ * reviewer hop whose handoff text omits the ID is still costed to the task.
+ */
+function taskIdForHop(hopPrompt, chainTaskId) {
+  return parseTaskId(hopPrompt) || chainTaskId || null;
+}
+
 module.exports = {
   parseHandoff, checkHandoff, parseRisk, reviewTierForRisk, tierForRosterModel,
-  KNOWN_AGENTS, MAX_HANDOFF_DEPTH, MAX_EDGE_REPEAT, HANDOFF_RE, RISK_RE,
+  parseTaskId, normalizeTaskId, taskIdForHop,
+  KNOWN_AGENTS, MAX_HANDOFF_DEPTH, MAX_EDGE_REPEAT, HANDOFF_RE, RISK_RE, TASK_ID_RE,
 };

@@ -64,7 +64,9 @@ gap with the easiest reading (stops early, takes a shortcut, redefines "done"):
 Inside a loop the spend is no longer one call but **how many times the loop goes around**.
 
 - Track **cost per finished task**, not cost per call. A cheaper model that loops twice as
-  often is not cheaper.
+  often is not cheaper. Orchestrator runs record `task_id` + `cost_usd` (pass `?task=T123`
+  to `/api/agent-stream`, or name the ID in the prompt); read the rollup at
+  `GET :3001/api/x/cost` (done tasks) and `cost_per_finished_task` in `/api/x/analytics`.
 - **A weak verifier is the most expensive bug.** A loose "done" check either stops early on
   broken work or grinds on work that was already fine — both waste whole iterations. Tighten
   the check before anything else.

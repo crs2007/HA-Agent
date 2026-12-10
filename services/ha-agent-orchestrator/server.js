@@ -26,6 +26,7 @@ const { parseRoster, loadSystemPrompt } = require('./agents');
 const {
   parseHandoff, checkHandoff, MAX_HANDOFF_DEPTH,
   parseRisk, reviewTierForRisk, tierForRosterModel,
+  parseTaskId, normalizeTaskId, taskIdForHop,
 } = require('./handoff');
 const db = require('./db');
 
@@ -269,6 +270,11 @@ app.get('/api/agent-stream', async (req, res) => {
   // parsed, recorded, and surfaced — but Sharon drives the next hop.
   const chainHandoffs = req.query.chain === '1';
 
+  // Board task this chain works on (chat.AgentRuns.task_id → cost per finished
+  // task): an explicit ?task=T364 wins, else the first T-ID in the prompt. A
+  // chained hop records its own prompt's ID if it names one, else this one.
+  const chainTaskId = normalizeTaskId(req.query.task) || parseTaskId(prompt);
+
   try {
     if (!mcpReady) { sse('error', { error: 'MCP not ready' }); return res.end(); }
 
@@ -301,7 +307,7 @@ app.get('/api/agent-stream', async (req, res) => {
 
     // Run one agent turn: stream its events, capture outcome metrics, persist the
     // run row, and emit a `run` event (carries run_id for the 👍/👎 verdict).
-    const runOneAgent = async (curAgent, curPrompt, model) => {
+    const runOneAgent = async (curAgent, curPrompt, model, firstHop = false) => {
       let history = [];
       if (memory) {
         history = await db.getHistory(conversationId);
@@ -354,8 +360,7 @@ app.get('/api/agent-stream', async (req, res) => {
       // With prompt caching nearly all input is cache reads — the real cost driver.
       const cacheReadTokens  = usage ? (usage.cache_read_input_tokens ?? null) : null;
       const cacheWriteTokens = usage ? (usage.cache_creation_input_tokens ?? null) : null;
-      const taskMatch = String(curPrompt).match(/\bT\d{3,5}\b/);
-      const taskId = taskMatch ? taskMatch[0] : null;
+      const taskId = firstHop ? chainTaskId : taskIdForHop(curPrompt, chainTaskId);
       const runDurationMs = Number(process.hrtime.bigint() - runT0) / 1e6;
       let runId = null;
       try {
@@ -394,7 +399,7 @@ app.get('/api/agent-stream', async (req, res) => {
     let curAgent = agent, curPrompt = prompt, curModel = model;
     const agentChain = [agent];
     for (let hop = 0; hop <= MAX_HANDOFF_DEPTH; hop++) {
-      const assistantText = await runOneAgent(curAgent, curPrompt, curModel);
+      const assistantText = await runOneAgent(curAgent, curPrompt, curModel, hop === 0);
       const h = parseHandoff(assistantText);
       if (!h) break;
 

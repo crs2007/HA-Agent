@@ -9,6 +9,16 @@
 const RECURRENCE_MS = 15 * 60 * 1000;
 const SEVERITY_ID   = { low: 1, medium: 2, high: 3, critical: 4 };
 const ISO_DATE      = /^\d{4}-\d{2}-\d{2}$/;
+const TASK_ID       = /^T\d{3,5}$/;
+const STATUSES      = ['open', 'in-progress', 'planned', 'done', 'dismissed', 'ignored', 'archived'];
+
+// Run-cost columns of chat.AgentRuns (migration 18), summed per group. Tokens
+// and duration default to 0; cost_usd stays NULL when no run in the group had
+// a cost, so "unknown" is not reported as "$0".
+const COST_COLS = ['duration_ms', 'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'cost_usd'];
+const COST_SUMS = COST_COLS.map(c => c === 'cost_usd'
+  ? 'CAST(SUM(cost_usd) AS DECIMAL(12,4)) AS cost_usd'
+  : `ISNULL(SUM(CAST(${c} AS BIGINT)), 0) AS ${c}`).join(',\n             ');
 
 // Make user text literal inside a LIKE pattern.
 const likePattern = q => `%${String(q).replace(/[[%_]/g, '[$&]')}%`;
@@ -130,16 +140,82 @@ function register(app, getPool, sql) {
     (await db.request().input('task_id', sql.VarChar(8), req.params.id)
       .execute('dbo.usp_Audit_GetByTaskId')).recordset);
 
-  // Runs carry no task ID, so a run counts when its prompt mentions the ID.
+  // A run belongs to a task by chat.AgentRuns.task_id (migration 18, set by the
+  // orchestrator). Older runs have no task_id, so for those only, a run still
+  // counts when its prompt mentions the ID. cost_usd is the CLI's estimate and
+  // is NULL for runs without one (pre-18 runs, non-claude-code providers).
   route('get', '/api/x/cost/:id', async (req, db) => {
-    if (!/^T\d{3,5}$/.test(req.params.id)) throw bad('Invalid task ID');
-    return (await rows(db.request().input('id', sql.VarChar(8), req.params.id).query(`
+    if (!TASK_ID.test(req.params.id)) throw bad('Invalid task ID');
+    const r = await db.request().input('id', sql.VarChar(8), req.params.id).query(`
+      SELECT run_id, agent, duration_ms, input_tokens, output_tokens,
+             cache_read_tokens, cache_write_tokens, cost_usd,
+             IIF(task_id = @id, 'task_id', 'prompt') AS matched_by
+      INTO #r FROM chat.AgentRuns
+      WHERE task_id = @id
+         OR (task_id IS NULL AND CONCAT(prompt, N' ') LIKE N'%' + @id + N'[^0-9]%');
+
       SELECT COUNT(*) AS runs,
-             ISNULL(SUM(CAST(duration_ms   AS BIGINT)), 0) AS duration_ms,
-             ISNULL(SUM(CAST(input_tokens  AS BIGINT)), 0) AS input_tokens,
-             ISNULL(SUM(CAST(output_tokens AS BIGINT)), 0) AS output_tokens
-      FROM chat.AgentRuns
-      WHERE CONCAT(prompt, N' ') LIKE N'%' + @id + N'[^0-9]%'`)))[0];
+             SUM(IIF(matched_by = 'task_id', 1, 0)) AS runs_by_task_id,
+             SUM(IIF(matched_by = 'prompt', 1, 0))  AS runs_by_prompt,
+             SUM(IIF(cost_usd IS NULL, 0, 1))       AS runs_with_cost,
+             ${COST_SUMS}
+      FROM #r;
+
+      SELECT agent, COUNT(*) AS runs, ${COST_SUMS}
+      FROM #r GROUP BY agent ORDER BY agent;
+
+      DROP TABLE #r;`);
+    const [[total], agents] = r.recordsets;
+    return { task_id: req.params.id, ...total, agents };
+  });
+
+  // Cost per finished task: every task with task_id-tagged runs, newest first.
+  //   ?status=done (default) | any status name | all   ?since=YYYY-MM-DD
+  //   ?limit=100 (max 500). summary covers every matching task, not just the page.
+  // "Finished at" is the task's last update, as in /api/x/analytics.
+  route('get', '/api/x/cost', async (req, db) => {
+    const status = String(req.query.status || 'done').toLowerCase();
+    if (status !== 'all' && !STATUSES.includes(status)) throw bad(`status must be all or one of: ${STATUSES.join(', ')}`);
+    const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 100, 1), 500);
+    const r = await db.request()
+      .input('status', sql.NVarChar(20), status === 'all' ? null : status)
+      .input('since',  sql.VarChar(10),  date(req.query.since))
+      .input('limit',  sql.Int,          limit)
+      .query(`
+      WITH tasks AS (
+        SELECT id, title, status_id, agent, updated_at FROM dbo.Tasks
+        UNION ALL
+        SELECT id, title, status_id, agent, updated_at FROM (
+          SELECT a.*, ROW_NUMBER() OVER (PARTITION BY a.id ORDER BY a.archived_at DESC) AS rn
+          FROM dbo.TasksArchive a
+          WHERE a.archived_reason <> 'deleted' AND NOT EXISTS (SELECT 1 FROM dbo.Tasks t WHERE t.id = a.id)
+        ) a WHERE a.rn = 1
+      ), runs AS (
+        SELECT task_id, COUNT(*) AS runs, SUM(IIF(cost_usd IS NULL, 0, 1)) AS runs_with_cost,
+               ${COST_SUMS}
+        FROM chat.AgentRuns WHERE task_id IS NOT NULL GROUP BY task_id
+      )
+      SELECT x.id AS task_id, x.title, s.name AS status, x.agent, x.updated_at AS finished_at,
+             runs.runs, runs.runs_with_cost, ${COST_COLS.map(c => 'runs.' + c).join(', ')}
+      INTO #c
+      FROM tasks x
+      JOIN runs ON runs.task_id = x.id
+      JOIN dbo._Status s ON s.id = x.status_id
+      WHERE (@status IS NULL OR s.name = @status)
+        AND (@since IS NULL OR x.updated_at >= CAST(@since AS DATE));
+
+      SELECT TOP (@limit) * FROM #c ORDER BY finished_at DESC;
+
+      SELECT COUNT(*) AS tasks,
+             SUM(IIF(runs_with_cost > 0, 1, 0)) AS tasks_with_cost,
+             SUM(runs) AS runs,
+             CAST(ISNULL(SUM(cost_usd), 0) AS DECIMAL(12,4)) AS cost_usd,
+             CAST(AVG(IIF(runs_with_cost > 0, cost_usd, NULL)) AS DECIMAL(12,4)) AS avg_cost_usd_per_task
+      FROM #c;
+
+      DROP TABLE #c;`);
+    const [tasks, [summary]] = r.recordsets;
+    return { status, since: req.query.since || null, limit, summary, tasks };
   });
 
   // ── Analytics ──────────────────────────────────────────────────────────────
@@ -171,15 +247,38 @@ function register(app, getPool, sql) {
       SELECT agent, COUNT(*) AS runs,
              SUM(CAST(ISNULL(input_tokens, 0) + ISNULL(output_tokens, 0) AS BIGINT)) AS tokens,
              CAST(AVG(duration_ms / 1000.0) AS DECIMAL(9,1)) AS avg_seconds,
-             SUM(IIF(verdict = 'down', 1, 0)) AS thumbs_down
+             SUM(IIF(verdict = 'down', 1, 0)) AS thumbs_down,
+             SUM(CAST(ISNULL(cache_read_tokens, 0) + ISNULL(cache_write_tokens, 0) AS BIGINT)) AS cache_tokens,
+             CAST(SUM(cost_usd) AS DECIMAL(12,4)) AS cost_usd
       FROM chat.AgentRuns GROUP BY agent ORDER BY agent;
 
       SELECT COUNT(*) AS reviewer_send_backs FROM chat.Handoffs
       WHERE from_agent = 'ha-reviewer' AND to_agent = 'ha-developer';
 
+      -- Cost per finished (done) task: runs tagged with task_id that carry a
+      -- cost. Per agent = what that agent's runs spent on the done tasks it
+      -- worked on; overall = all agents together per done task.
+      SELECT DISTINCT id INTO #done FROM #all WHERE status_id = 4;
+      SELECT r.agent, COUNT(DISTINCT r.task_id) AS finished_tasks, COUNT(*) AS runs,
+             CAST(SUM(r.cost_usd) AS DECIMAL(12,4)) AS cost_usd,
+             CAST(SUM(r.cost_usd) / COUNT(DISTINCT r.task_id) AS DECIMAL(12,4)) AS cost_usd_per_task
+      FROM chat.AgentRuns r JOIN #done d ON d.id = r.task_id
+      WHERE r.cost_usd IS NOT NULL
+      GROUP BY r.agent ORDER BY r.agent;
+
+      SELECT COUNT(DISTINCT r.task_id) AS finished_tasks, COUNT(*) AS runs,
+             CAST(ISNULL(SUM(r.cost_usd), 0) AS DECIMAL(12,4)) AS cost_usd,
+             CAST(SUM(r.cost_usd) / NULLIF(COUNT(DISTINCT r.task_id), 0) AS DECIMAL(12,4)) AS cost_usd_per_task
+      FROM chat.AgentRuns r JOIN #done d ON d.id = r.task_id
+      WHERE r.cost_usd IS NOT NULL;
+
+      DROP TABLE #done;
       DROP TABLE #all;`);
-    const [weeks, agents, runs, handoffs] = r.recordsets;
-    return { weeks, agents, runs, ...handoffs[0] };
+    const [weeks, agents, runs, handoffs, finishedByAgent, [finished]] = r.recordsets;
+    return {
+      weeks, agents, runs, ...handoffs[0],
+      cost_per_finished_task: { ...finished, by_agent: finishedByAgent },
+    };
   });
 
   runRecurrence();

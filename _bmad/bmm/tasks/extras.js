@@ -65,6 +65,7 @@
   $('x-close').onclick = close;
   $('x-overlay').addEventListener('click', e => { if (e.target.id === 'x-overlay') close(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+  const usd = v => (v == null ? '—' : `$${Number(v).toFixed(2)}`);
   const table = (head, body) => body.length
     ? `<table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>${body.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</table>`
     : '<p class="muted">Nothing here.</p>';
@@ -130,8 +131,10 @@
     const [rows, cost] = await Promise.all([call('GET', `api/x/history/${id}`), call('GET', `api/x/cost/${id}`)]);
     const clip = v => { const s = String(v ?? ''); return esc(s.length > 120 ? s.slice(0, 120) + '…' : s); };
     open(`History: ${id}`, `
-      <p>${cost.runs} agent run(s) mention this task · ${(cost.duration_ms / 60000).toFixed(1)} min ·
-         ${Number(cost.input_tokens).toLocaleString()} tokens in · ${Number(cost.output_tokens).toLocaleString()} out</p>
+      <p>${cost.runs} agent run(s) on this task · ${(cost.duration_ms / 60000).toFixed(1)} min ·
+         ${Number(cost.input_tokens).toLocaleString()} tokens in · ${Number(cost.output_tokens).toLocaleString()} out ·
+         ${Number(cost.cache_read_tokens || 0).toLocaleString()} cache read · <b>${usd(cost.cost_usd)}</b>
+         ${cost.runs_with_cost < cost.runs ? `<span class="muted">(${cost.runs - cost.runs_with_cost} run(s) without a cost)</span>` : ''}</p>
       <p class="muted">The change history is kept for 31 days.</p>
       ${table(['When', 'Change', 'From', 'To'], rows.reverse().map(r => [
         esc(new Date(r.changed_at + 'Z').toLocaleString()), esc(r.field_name || r.action.toLowerCase()),
@@ -303,8 +306,13 @@
       <h3>Tasks per week</h3>${table(['Week of', 'Created', 'Done'], a.weeks.map(w => [w.week, bar(w.created), bar(w.done)]))}
       <h3>By agent</h3>${table(['Agent', 'Active', 'Done', 'Avg days to done'],
         a.agents.map(x => [esc(x.agent), x.active, x.done, x.avg_days_to_done ?? '—']))}
-      <h3>Agent runs</h3>${table(['Agent', 'Runs', 'Tokens', 'Avg seconds', '👎'],
-        a.runs.map(x => [esc(x.agent), x.runs, Number(x.tokens).toLocaleString(), x.avg_seconds ?? '—', x.thumbs_down]))}
+      <h3>Agent runs</h3>${table(['Agent', 'Runs', 'Tokens', 'Avg seconds', '👎', 'Cost'],
+        a.runs.map(x => [esc(x.agent), x.runs, Number(x.tokens).toLocaleString(), x.avg_seconds ?? '—', x.thumbs_down, usd(x.cost_usd)]))}
+      <h3>Cost per finished task</h3>
+      <p>${a.cost_per_finished_task.finished_tasks} done task(s) with costed runs ·
+         <b>${usd(a.cost_per_finished_task.cost_usd_per_task)}</b> per task · ${usd(a.cost_per_finished_task.cost_usd)} total</p>
+      ${table(['Agent', 'Done tasks', 'Runs', 'Cost', 'Per task'],
+        a.cost_per_finished_task.by_agent.map(x => [esc(x.agent), x.finished_tasks, x.runs, usd(x.cost_usd), usd(x.cost_usd_per_task)]))}
       <p>Reviewer sent work back to Developer: <b>${a.reviewer_send_backs}</b> time(s).</p>
       <p class="muted">“Done” dates use the task's last update.</p>`);
   });

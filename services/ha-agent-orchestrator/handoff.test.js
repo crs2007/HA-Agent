@@ -3,7 +3,10 @@
 // Run with: node --test  (no extra deps — uses the built-in node:test runner)
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseHandoff, checkHandoff, parseRisk, reviewTierForRisk, tierForRosterModel } = require('./handoff');
+const {
+  parseHandoff, checkHandoff, parseRisk, reviewTierForRisk, tierForRosterModel,
+  parseTaskId, normalizeTaskId, taskIdForHop,
+} = require('./handoff');
 
 test('parseHandoff: arrow form', () => {
   assert.deepStrictEqual(
@@ -86,4 +89,24 @@ test('tierForRosterModel maps config.yaml labels', () => {
   assert.strictEqual(tierForRosterModel('haiku'), 'fast');
   assert.strictEqual(tierForRosterModel('sonnet'), 'balanced');
   assert.strictEqual(tierForRosterModel(undefined), 'balanced');
+});
+
+test('parseTaskId: first board ID, whole word only', () => {
+  assert.strictEqual(parseTaskId('Work T364, then T366'), 'T364');
+  assert.strictEqual(parseTaskId('see T3640x'), null);
+  assert.strictEqual(parseTaskId('PR #42, no task'), null);
+  assert.strictEqual(parseTaskId(undefined), null);
+});
+
+test('normalizeTaskId: accepts well-formed IDs only', () => {
+  assert.strictEqual(normalizeTaskId(' t364 '), 'T364');
+  assert.strictEqual(normalizeTaskId('T12'), null);
+  assert.strictEqual(normalizeTaskId('T364; DROP'), null);
+  assert.strictEqual(normalizeTaskId(''), null);
+});
+
+test('taskIdForHop: hop prompt wins, else the chain task', () => {
+  assert.strictEqual(taskIdForHop('[risk:medium] review the fix', 'T364'), 'T364');
+  assert.strictEqual(taskIdForHop('review T366', 'T364'), 'T366');
+  assert.strictEqual(taskIdForHop('no id', null), null);
 });
