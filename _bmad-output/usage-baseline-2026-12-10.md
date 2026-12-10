@@ -42,3 +42,15 @@ Re-measure on **2026-12-17** with `node tools/usage-report.js --since 2026-12-11
 ## Changes applied 2026-12-10
 
 See `_bmad/bmm/knowledge/loop-engineering.md` § "Context & cost discipline".
+
+## Verification — fresh session 2026-12-10
+
+| Check | Result |
+|---|---|
+| Status line | ✅ `statusline.js` renders `Sonnet 5.5 · ctx 41K · $0.43` from sample input |
+| Default model | ⚠️ `~/.claude/settings.json` reads `"model": "opus"` again (an alias, so likely re-set via `/model opus`); this session ran on Opus 5.5 |
+| Per-model effort / `autoCompactWindow` | ✅ Opus high, Sonnet medium, Haiku low; 300K for all 5.x models |
+| Starting context, HA_Agent (first call, from transcript) | **55.8K** (median was 63K; target 35–45K), VS Code extension on Opus |
+| Orchestrator warm pool | ✅ fixed in 1ca00a7: the warm-up asked for `ha_search_entities`, which ha-mcp renamed to `ha_search`. First run 18s (warm-up included), reused run 6s; it used to time out at 150s and fall back to one-shot |
+
+Remaining start-context levers: the deferred-tool name list (ha-mcp ~100, github ~50, proxmox ~40), ~90 skill descriptions (BMAD + plugins), and the MEMORY.md index.
