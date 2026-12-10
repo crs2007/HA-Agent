@@ -46,8 +46,16 @@ Set up 2026-12-05. Follow-ups: board task **T344**.
 - View Assist's own `home` option did **not** change `home_screen` (attribute stays `/view-assist/clock`); revert goes back to the previous view, which in practice is the Office dashboard.
 - **BrowserMod was removed** 2026-12-05 (View Assist conflict). Its 3 dashboard uses were replaced natively (Mushroom doorbell snapshot → more-info `image.doorbell_person`; Calendar planner add-event button → `script.turn_on`).
 
+- ⚠️ **`button.vaca_..._wake` is the VOICE wake** (icon `mdi:account-voice`): pressing it starts an Assist pipeline run (satellite → `listening`, STT starts), as if "Hey Jarvis" was said. **Never use it to wake the screen.** Use `switch.vaca_..._screen` (turn_on) + `view_assist.navigate`.
+- **Brightness:** `number.vaca_..._screen_brightness` only sticks while `switch.vaca_..._auto_brightness` is **off** (verified via adb `settings get system screen_brightness` → 12/255 at 5%, mode 0).
+
+## Presence (2026-12-10)
+- `binary_sensor.office_sensors` (UI group, entry `01JQCJNWW92FPK2WTR2G696HCC`, any-on) = mmWave `zigbee_presence_sensor_office_presence` **+ motion `zigbee_office_motion_sensor_occupancy`** (motion added 2026-12-10, so all office_sensors consumers react to motion now).
+- Chair `binary_sensor.zigbee_office_chair_contact` is inverted (**on = empty**) so it can't join the OR group; Echo automations treat `chair == off` as an extra "occupied" signal.
+- `automation.office_echo_show_presence_dimming` — office_sensors off 5 min AND chair empty → auto-brightness off + brightness 5. office_sensors on OR chair occupied → brightness 50 + auto-brightness on.
+
 ## Automations touched (2026-12-05)
-- `automation.doorbell_tv_popup` — both branches now wake the Echo and show `/dashboard-office-echo/doorbell` for 30s.
+- `automation.doorbell_tv_popup` — both branches show `/dashboard-office-echo/doorbell` on the Echo for 30s. **2026-12-10:** only when someone is in the office (office_sensors on OR chair occupied), and the Wake-button press was removed (it was waking the voice assistant on every ring).
 - Old-Echo references repointed/removed: `script.turn_off_office`, `automation.on_air_sign_automation`, `automation.candel_wait`, `script.play_jarvis` (DND → `sensor.office_echo_show` attr `do_not_disturb`), `script.birthday_greeting`, `script.smart_announcement_universal_notifier` (+debug copy), `script.announce_to_active_rooms_duplicate`, `script.targeted_announcement`, `script.debug_active_rooms_announcement`, Room Speakers group, `group.alexa_devices` (group.yaml), `notify.workingfromhome` (notify.yaml), Mushroom Office mini-media-player.
 - **Decision (Sharon):** Office voice announcements use the **Nest `media_player.office_speaker` only** — the Echo is not an announcement target (avoids double audio).
 - Assist fix: `sensor.office_broadlink_remote_temperature` (always 0.0) un-exposed from Assist; `sensor.awtrix_1f8230_temperature` got aliases `טמפרטורה במשרד` / `Office temperature`.
