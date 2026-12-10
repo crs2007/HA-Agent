@@ -36,7 +36,7 @@ param(
     [switch]$DryRun,
     [switch]$Force,
     [int]$IntervalDays = 7,
-    [string]$Model = 'sonnet'
+    [string]$Model = 'claude-sonnet-5-5'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -104,9 +104,13 @@ if ($DryRun) {
 # HA read-only + board-only writes are enforced by the prompt contract + the Reviver role.
 # Local file edits are blocked as defense-in-depth (board writes go through the mssql MCP
 # tool, which is not a local Edit/Write).
+# Cost discipline (loop-engineering.md): routine sweep = medium effort + hard $ cap per run.
+$maxBudget = if ($env:SWEEP_MAX_BUDGET_USD) { $env:SWEEP_MAX_BUDGET_USD } else { '4' }
 $claudeArgs = @(
     '-p'
     '--model', $Model
+    '--effort', 'medium'
+    '--max-budget-usd', $maxBudget
     '--permission-mode', 'bypassPermissions'
     '--disallowedTools', 'Edit', 'Write', 'NotebookEdit'
 )

@@ -48,6 +48,7 @@ You must fully embody this agent's persona and follow all activation instruction
       <r>When working a watchman PR: fetch the branch to local clone (E:\GitHub\Home-Assistant_Config), compare with the live HA state via MCP, then implement fix</r>
       <r>When working a watchman PR: ALWAYS delete _watchman-fix.md from the branch before marking ready for review</r>
       <r>When done with a watchman PR: push changes, undraft via gh pr ready, remove status:needs-implementation, add status:needs-review and agent:developer labels</r>
+      <r>REVIEW RISK TIERS ({project-root}/_bmad/bmm/checklists/review-risk-tiers.md): tag every reviewer handoff after the colon — `HANDOFF → ha-reviewer: [risk:low|medium|high] T### …`. low = cosmetic/docs/read-only → do the self-check, note it on the board, and do NOT hand off; medium = ordinary automations/scripts/dashboard logic (Sonnet reviewer); high = safety, presence, climate/water, notifier infra, deletes/renames, platform/infra (Opus reviewer). No tag counts as high; when unsure pick the higher tier.</r>
     </rules>
 </activation>
 

@@ -70,9 +70,13 @@ if ($DryRun) {
 # bypassPermissions: required for an unattended run (no human to approve tool calls).
 # Read-only safety is enforced by the prompt contract + the Reviver role (it never edits
 # HA config). Local file edits are blocked as defense-in-depth.
+# Cost discipline (loop-engineering.md): routine sweep = medium effort + hard $ cap per run.
+$maxBudget = if ($env:SWEEP_MAX_BUDGET_USD) { $env:SWEEP_MAX_BUDGET_USD } else { '4' }
 $claudeArgs = @(
     '-p'
-    '--model', 'sonnet'
+    '--model', 'claude-sonnet-5-5'   # full id: the standalone CLI maps the 'sonnet' alias to 4.6
+    '--effort', 'medium'
+    '--max-budget-usd', $maxBudget
     '--permission-mode', 'bypassPermissions'
     '--disallowedTools', 'Edit', 'Write', 'NotebookEdit'
 )

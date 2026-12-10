@@ -66,7 +66,7 @@ OLLAMA_MODELS=llama3.1:latest   # comma-separated; first is the UI default
 # order). When unset, curated Claude-tier equivalents are used:
 #   OPENAI_MODELS=gpt-4o,gpt-4o-mini
 #   GEMINI_MODELS=gemini-2.5-pro,gemini-2.5-flash,gemini-2.5-flash-lite
-#   ANTHROPIC_MODELS=claude-opus-4-8,claude-sonnet-4-6,claude-haiku-4-5-20251001
+#   ANTHROPIC_MODELS=claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5
 
 # Which .mcp.json servers to connect at startup (comma-separated). Optional —
 # defaults to the full set below. Trim it to cut startup cost / child processes.

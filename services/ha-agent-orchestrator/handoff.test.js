@@ -3,7 +3,7 @@
 // Run with: node --test  (no extra deps — uses the built-in node:test runner)
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseHandoff, checkHandoff } = require('./handoff');
+const { parseHandoff, checkHandoff, parseRisk, reviewTierForRisk, tierForRosterModel } = require('./handoff');
 
 test('parseHandoff: arrow form', () => {
   assert.deepStrictEqual(
@@ -61,4 +61,29 @@ test('checkHandoff: depth cap stops a runaway chain', () => {
   const r = checkHandoff(chain, 'ha-developer');
   assert.strictEqual(r.ok, false);
   assert.match(r.reason, /depth/);
+});
+
+test('risk tag after the colon still parses as a handoff', () => {
+  const h = parseHandoff('HANDOFF → ha-reviewer: [risk:medium] review automation X');
+  assert.strictEqual(h.to, 'ha-reviewer');
+  assert.strictEqual(parseRisk(h.task), 'medium');
+});
+
+test('parseRisk: missing or unknown tag is high (safe default)', () => {
+  assert.strictEqual(parseRisk('review the boiler automation'), 'high');
+  assert.strictEqual(parseRisk('[risk:extreme] x'), 'high');
+  assert.strictEqual(parseRisk('[ Risk : LOW ] docs only'), 'low');
+});
+
+test('reviewTierForRisk: low skips, medium sonnet tier, high opus tier', () => {
+  assert.strictEqual(reviewTierForRisk('low'), null);
+  assert.strictEqual(reviewTierForRisk('medium'), 'balanced');
+  assert.strictEqual(reviewTierForRisk('high'), 'high');
+});
+
+test('tierForRosterModel maps config.yaml labels', () => {
+  assert.strictEqual(tierForRosterModel('opus'), 'high');
+  assert.strictEqual(tierForRosterModel('haiku'), 'fast');
+  assert.strictEqual(tierForRosterModel('sonnet'), 'balanced');
+  assert.strictEqual(tierForRosterModel(undefined), 'balanced');
 });

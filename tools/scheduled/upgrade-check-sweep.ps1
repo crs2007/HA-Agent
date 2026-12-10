@@ -38,7 +38,7 @@ param(
     [switch]$DryRun,
     [switch]$Force,
     [int]$IntervalDays = 7,
-    [string]$Model = 'sonnet'
+    [string]$Model = 'claude-sonnet-5-5'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -113,9 +113,14 @@ if ($DryRun) {
 # local file edits are blocked as defense-in-depth (board writes go through the mssql MCP
 # tool, which is not a local Edit/Write). Bash stays ALLOWED — the run needs it to execute
 # tools/scheduled/stack-versions.js.
+# Cost discipline (loop-engineering.md): routine sweep = medium effort + hard $ cap per run.
+# The upgrade sweep researches release notes, so it gets a larger default cap.
+$maxBudget = if ($env:SWEEP_MAX_BUDGET_USD) { $env:SWEEP_MAX_BUDGET_USD } else { '6' }
 $claudeArgs = @(
     '-p'
     '--model', $Model
+    '--effort', 'medium'
+    '--max-budget-usd', $maxBudget
     '--permission-mode', 'bypassPermissions'
     '--disallowedTools', 'Edit', 'Write', 'NotebookEdit'
 )

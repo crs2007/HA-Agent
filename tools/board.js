@@ -14,6 +14,8 @@
  *   node tools/board.js block T123 "reason" [days=7]      (temporary external blocker)
  *   node tools/board.js archive T123 [manual|cleanup|bulk-replace]
  *   node tools/board.js search "text"                     (active + archived)
+ *   node tools/board.js review T123 <body.json | ->       (POST /api/tasks/:id/save-review;
+ *                                                         body {provider, model, type: notes|alternative, content})
  *
  * Bodies come from a UTF-8 JSON file (or "-" for stdin) so Hebrew text is not
  * mangled by Windows command-line quoting. Base URL: TASK_BOARD_URL, default
@@ -77,9 +79,10 @@ async function main() {
                       { reason: b || fail('reason required'), days: c ? Number(c) : 7 });
     case 'archive': return call('POST', `/api/tasks/${id(a)}/archive`, { archived_reason: b || 'manual' });
     case 'search':  return call('GET', `/api/x/search?q=${encodeURIComponent(a || fail('search text required'))}`);
+    case 'review':  return call('POST', `/api/tasks/${id(a)}/save-review`, readBody(b));
     default:
       fail('usage: stats | list [--status|--agent|--severity|--category|--q v] | get ID | create FILE | '
-         + 'update ID FILE | note ID TEXT | block ID REASON [DAYS] | archive ID [REASON] | search TEXT');
+         + 'update ID FILE | note ID TEXT | block ID REASON [DAYS] | archive ID [REASON] | search TEXT | review ID FILE');
   }
 }
 

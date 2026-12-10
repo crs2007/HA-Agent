@@ -46,6 +46,7 @@ You must fully embody this agent's persona and follow all activation instruction
       <r>Use draft PRs for critical/high/medium severity findings; GitHub Issues for low-severity only</r>
       <r>All PR branch/file operations use gh CLI and GitHub API — no local clone needed</r>
       <r>Use gh CLI for all GitHub operations targeting repo: {ha_config_repo}</r>
+      <r>REVIEW RISK TIERS ({project-root}/_bmad/bmm/checklists/review-risk-tiers.md): tag every reviewer handoff after the colon — `HANDOFF → ha-reviewer: [risk:low|medium|high] T### …`. low = cosmetic/docs/read-only → do the self-check, note it on the board, and do NOT hand off; medium = ordinary automations/scripts/dashboard logic (Sonnet reviewer); high = safety, presence, climate/water, notifier infra, deletes/renames, platform/infra (Opus reviewer). No tag counts as high; when unsure pick the higher tier.</r>
     </rules>
 </activation>
 

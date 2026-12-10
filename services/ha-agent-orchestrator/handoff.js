@@ -89,7 +89,36 @@ function loop(depth, reason) {
   return { ok: false, looped: true, depth, reason };
 }
 
+// Risk-tiered review (_bmad/bmm/checklists/review-risk-tiers.md). The tag goes
+// AFTER the colon so HANDOFF_RE (and the Stop hook's regex) still match:
+//   HANDOFF → ha-reviewer: [risk:medium] review automation X
+const RISK_RE = /\[\s*risk\s*:\s*(low|medium|high)\s*\]/i;
+
+/** 'low' | 'medium' | 'high' — a missing/unknown tag is treated as 'high' (safe default). */
+function parseRisk(task) {
+  const m = String(task || '').match(RISK_RE);
+  return m ? m[1].toLowerCase() : 'high';
+}
+
+/**
+ * Model tier for a reviewer run at the given risk: 'high' (opus), 'balanced'
+ * (sonnet), or null = no reviewer run (low risk: producer self-check only).
+ */
+function reviewTierForRisk(risk) {
+  if (risk === 'low') return null;
+  if (risk === 'medium') return 'balanced';
+  return 'high';
+}
+
+/** Roster model label (config.yaml: opus|sonnet|haiku) → provider tier name. */
+function tierForRosterModel(label) {
+  const l = String(label || '').toLowerCase();
+  if (l.includes('opus')) return 'high';
+  if (l.includes('haiku')) return 'fast';
+  return 'balanced';
+}
+
 module.exports = {
-  parseHandoff, checkHandoff,
-  KNOWN_AGENTS, MAX_HANDOFF_DEPTH, MAX_EDGE_REPEAT, HANDOFF_RE,
+  parseHandoff, checkHandoff, parseRisk, reviewTierForRisk, tierForRosterModel,
+  KNOWN_AGENTS, MAX_HANDOFF_DEPTH, MAX_EDGE_REPEAT, HANDOFF_RE, RISK_RE,
 };

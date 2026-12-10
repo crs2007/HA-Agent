@@ -23,7 +23,10 @@ const { execFile } = require('child_process');
 const { McpManager } = require('./mcp-manager');
 const { runAgent, filterTools, probeClaudeCli } = require('./providers');
 const { parseRoster, loadSystemPrompt } = require('./agents');
-const { parseHandoff, checkHandoff, MAX_HANDOFF_DEPTH } = require('./handoff');
+const {
+  parseHandoff, checkHandoff, MAX_HANDOFF_DEPTH,
+  parseRisk, reviewTierForRisk, tierForRosterModel,
+} = require('./handoff');
 const db = require('./db');
 
 const PORT = process.env.ORCH_PORT || 3002;
@@ -62,7 +65,7 @@ function providerStatus() {
   const ollamaModels = (process.env.OLLAMA_MODELS || 'llama3.1:latest')
     .split(',').map(s => s.trim()).filter(Boolean);
   const ollamaDefault = ollamaModels[0];
-  const claudeTiers = { high: 'claude-opus-4-8', balanced: 'claude-sonnet-4-6', fast: 'claude-haiku-4-5-20251001' };
+  const claudeTiers = { high: 'claude-opus-5-5', balanced: 'claude-sonnet-5-5', fast: 'claude-haiku-5-5' };
   return {
     anthropic: tierEntry(
       !!process.env.ANTHROPIC_API_KEY, claudeTiers,
@@ -298,7 +301,7 @@ app.get('/api/agent-stream', async (req, res) => {
 
     // Run one agent turn: stream its events, capture outcome metrics, persist the
     // run row, and emit a `run` event (carries run_id for the 👍/👎 verdict).
-    const runOneAgent = async (curAgent, curPrompt) => {
+    const runOneAgent = async (curAgent, curPrompt, model) => {
       let history = [];
       if (memory) {
         history = await db.getHistory(conversationId);
@@ -313,7 +316,7 @@ app.get('/api/agent-stream', async (req, res) => {
       sse('tools', { tools: tools.map(t => t.name) });
 
       let assistantText = '', toolCalls = 0, toolErrors = 0, hitMax = false, fabricated = false, usage = null;
-      let cliDurationMs = null, cliApiDurationMs = null;
+      let cliDurationMs = null, cliApiDurationMs = null, costUsd = null;
       // Our own wall clock for the run. chat.AgentRuns.created_at is the INSERT
       // time (i.e. run END), so without this the elapsed time is unrecoverable.
       const runStartedAt = new Date();
@@ -333,6 +336,7 @@ app.get('/api/agent-stream', async (req, res) => {
           // wall clock so we can tell model time from tool time.
           if (ev.cliDurationMs != null) cliDurationMs = ev.cliDurationMs;
           if (ev.cliApiDurationMs != null) cliApiDurationMs = ev.cliApiDurationMs;
+          if (ev.costUsd != null) costUsd = ev.costUsd;
           if (ev.note === 'max turns reached') hitMax = true;
         }
         else if (ev.type === 'text' && ev.text) assistantText += (assistantText ? '\n' : '') + ev.text;
@@ -347,6 +351,11 @@ app.get('/api/agent-stream', async (req, res) => {
       // openai-compatible: prompt/completion_tokens; claude-code: input/output).
       const inputTokens  = usage ? (usage.input_tokens  ?? usage.prompt_tokens     ?? null) : null;
       const outputTokens = usage ? (usage.output_tokens ?? usage.completion_tokens ?? null) : null;
+      // With prompt caching nearly all input is cache reads — the real cost driver.
+      const cacheReadTokens  = usage ? (usage.cache_read_input_tokens ?? null) : null;
+      const cacheWriteTokens = usage ? (usage.cache_creation_input_tokens ?? null) : null;
+      const taskMatch = String(curPrompt).match(/\bT\d{3,5}\b/);
+      const taskId = taskMatch ? taskMatch[0] : null;
       const runDurationMs = Number(process.hrtime.bigint() - runT0) / 1e6;
       let runId = null;
       try {
@@ -357,11 +366,13 @@ app.get('/api/agent-stream', async (req, res) => {
           note: hitMax ? 'max turns reached' : null,
           startedAt: runStartedAt, durationMs: Math.round(runDurationMs),
           cliDurationMs, cliApiDurationMs,
+          cacheReadTokens, cacheWriteTokens, costUsd, taskId,
         });
       } catch (e) { console.warn('[recordRun] outcome not persisted (schema 11 missing / DB down?):', e.message); }
+      console.log(`[run] ${curAgent} model=${model} task=${taskId || '-'} in=${inputTokens} cacheRead=${cacheReadTokens} cacheWrite=${cacheWriteTokens} out=${outputTokens} cost=${costUsd != null ? '$' + costUsd.toFixed(4) : '-'}`);
       sse('run', {
-        runId, agent: curAgent, toolCalls, toolErrors, hitMaxTurns: hitMax, fabricated,
-        inputTokens, outputTokens,
+        runId, agent: curAgent, model, toolCalls, toolErrors, hitMaxTurns: hitMax, fabricated,
+        inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd, taskId,
         durationMs: Math.round(runDurationMs), cliDurationMs, cliApiDurationMs,
       });
       return assistantText;
@@ -370,14 +381,28 @@ app.get('/api/agent-stream', async (req, res) => {
     // Handoff loop: run the agent, follow a HANDOFF directive to the next agent,
     // stop on a detected loop (or when auto-chaining is off). The bound is a
     // backstop; checkHandoff() already caps depth and catches ping-pong cycles.
-    let curAgent = agent, curPrompt = prompt;
+    // Each chained hop runs on the TARGET agent's tier (config.yaml roster), not
+    // the caller's model; a reviewer hop's tier comes from the [risk:*] tag.
+    const roster = parseRoster();
+    const hopModel = (to, task) => {
+      const tier = to === 'ha-reviewer'
+        ? reviewTierForRisk(parseRisk(task))
+        : tierForRosterModel((roster.find(a => a.name === to) || {}).model);
+      return tier ? (ps.tiers[tier] || model) : null;
+    };
+
+    let curAgent = agent, curPrompt = prompt, curModel = model;
     const agentChain = [agent];
     for (let hop = 0; hop <= MAX_HANDOFF_DEPTH; hop++) {
-      const assistantText = await runOneAgent(curAgent, curPrompt);
+      const assistantText = await runOneAgent(curAgent, curPrompt, curModel);
       const h = parseHandoff(assistantText);
       if (!h) break;
 
-      const check = checkHandoff(agentChain, h.to);
+      const nextModel = hopModel(h.to, h.task);
+      let check = checkHandoff(agentChain, h.to);
+      if (check.ok && nextModel === null) {
+        check = { ...check, ok: false, looped: false, reason: 'risk:low — no reviewer run (producer self-check per review-risk-tiers.md)' };
+      }
       try {
         await db.recordHandoff({ chainId, from: curAgent, to: h.to, task: h.task, looped: check.looped, reason: check.reason });
       } catch { /* best-effort */ }
@@ -391,7 +416,7 @@ app.get('/api/agent-stream', async (req, res) => {
       if (!check.ok) break;          // loop / depth cap — stop and surface it
       if (!chainHandoffs) break;     // recorded; Sharon drives the next hop
       agentChain.push(h.to);
-      curAgent = h.to; curPrompt = h.task;
+      curAgent = h.to; curPrompt = h.task; curModel = nextModel;
     }
     sse('end', {});
   } catch (e) {

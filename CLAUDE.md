@@ -25,7 +25,9 @@ Four custom HA agents, plus standard BMAD agents (`/bmad-help`, `/bmad-dev`, `/b
 | Reviver | `/ha-reviver` | Watch | Sonnet | Run Watchman reports, create GitHub Issues/PRs, health monitoring |
 | Reviewer | `/ha-reviewer` | Quinn-HA | Opus | Review watchman PRs, validate config changes, approve/reject |
 
-> **Model selection:** Set the session model with `/model sonnet` or `/model opus` before invoking an agent.
+> **Model selection:** Sonnet is the default for every session (user settings). Run `/model opus` **before** `/ha-reviewer` and for genuinely hard design/debug work only; Tix board chores can use `/model haiku`. (A skill-level `model:` only lasts one turn, so it is not used for persona sessions.)
+>
+> **Context discipline:** the status line shows context size and cost. At ~150K, at a natural task boundary, run `/handoff` and continue in a fresh session (auto-compact at ~300K is only a safety net). See `_bmad/bmm/knowledge/loop-engineering.md` § Context & cost discipline.
 
 ## Architecture
 
@@ -69,17 +71,13 @@ Two MCP servers connect agents to Home Assistant:
 
 The `HASS_TOKEN` environment variable must be set before launching Claude Code.
 
+To keep starting context small, rarely used servers are disabled for interactive sessions in `.claude/settings.local.json` (`disabledMcpjsonServers`: immich, playwright, ssh, tavily, ha-mcp-alternative, mssql). Enable one for a session via `/mcp` when needed. The orchestrator passes its own `--mcp-config` and is unaffected.
+
 ## Task Board Service
 
-The Tix task pipeline is backed by the **TaskManager** SQL Server DB (`SQLSERVER2022`). Two interfaces:
-
-- **`mssql` MCP server** (primary): stdio, spawned per session by Claude Code from `.mcp.json`. Connects over TCP with the `HA_Task_DBAccess` SQL login. This is Tix's main data path.
-- **`ha-task-server` Docker container** (web UI + REST fallback): the always-on board at `http://localhost:3001`, replacing the old manual `npm run tasks`. Runs on the Windows PC via Docker Desktop, reaching host SQL Server through `host.docker.internal,1433`.
-  - Source: `services/ha-task-server/` (Dockerfile + docker-compose.yml). Password lives in the gitignored `services/ha-task-server/.env`.
-  - **Deploy/rebuild:** run `pwsh -File services/ha-task-server/deploy.ps1` (the documented path). The console HTML (`_bmad/bmm/tasks/ha-agents.html`, `ha-tasks.html`) and `config.yaml` are COPYed into the image at build time, so UI/config changes only reach `:3001` after a rebuild. The script locates `docker.exe`, puts `docker-credential-desktop` + `git.exe` on PATH (without them the build fails with "error getting credentials"), runs `docker compose up -d --build`, waits for the container to go healthy, and verifies the new markers are actually served. With `restart: unless-stopped` the container auto-starts whenever Docker Desktop launches.
-    - Underlying command if running by hand: `docker compose -f services/ha-task-server/docker-compose.yml up -d --build`.
-    - ⚠️ The host orchestrator on `:3002` (`node launch.js`) is **not** containerized — restart it separately for backend changes (`server.js`, `providers.js`, `agents.js`, `handoff.js`, `db.js`).
-  - `tools/task-server.js` selects its DB driver by env: TCP `mssql` when `MSSQL_SERVER` is set (container), else named-pipe `msnodesqlv8` (Windows host, original behavior).
+The Tix board is the **TaskManager** SQL Server DB behind the `ha-task-server` container at `http://localhost:3001` (web UI + REST API; CLI: `tools/board.js`).
+- **Deploy/rebuild:** `pwsh -File services/ha-task-server/deploy.ps1` — console HTML and `config.yaml` are baked into the image, so UI/config changes need a rebuild. Details: `_bmad/bmm/knowledge/task-management.md` § Service & deploy.
+- ⚠️ The orchestrator on `:3002` (`node launch.js`) is **not** containerized — restart it separately for backend changes.
 
 ### Task Board Access Rules (mandatory for every agent and session)
 

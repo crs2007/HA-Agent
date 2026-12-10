@@ -182,6 +182,15 @@ with `docker start ha-task-server`.
 | DELETE | `/api/tasks/:id` | Soft delete: archived as `deleted`, restorable (prefer archive via CL). |
 | PUT | `/api/tasks` | Bulk replace entire array. Used by AT and CL. |
 
+## Service & deploy
+
+- **`ha-task-server` Docker container** — the always-on board at `http://localhost:3001` (web UI + REST API), running on the Windows PC via Docker Desktop and reaching host SQL Server through `host.docker.internal`. Source: `services/ha-task-server/` (Dockerfile + docker-compose.yml); password in the gitignored `services/ha-task-server/.env`.
+- **Deploy/rebuild:** `pwsh -File services/ha-task-server/deploy.ps1`. The console HTML (`_bmad/bmm/tasks/ha-agents.html`, `ha-tasks.html`) and `config.yaml` are COPYed into the image at build time, so UI/config changes only reach `:3001` after a rebuild. The script locates `docker.exe`, puts `docker-credential-desktop` + `git.exe` on PATH (without them the build fails with "error getting credentials"), runs `docker compose up -d --build`, waits for healthy, and verifies the new markers are served. `restart: unless-stopped` → auto-starts with Docker Desktop.
+  - By hand: `docker compose -f services/ha-task-server/docker-compose.yml up -d --build`.
+  - The host orchestrator on `:3002` (`node launch.js`) is **not** containerized — restart it separately for backend changes (`server.js`, `providers.js`, `agents.js`, `handoff.js`, `db.js`).
+- `tools/task-server.js` picks its DB driver by env: TCP `mssql` when `MSSQL_SERVER` is set (container), else named-pipe `msnodesqlv8` (Windows host).
+- The `mssql` MCP server (stdio, `HA_Task_DBAccess` login) still exists for the orchestrator's golden-task eval, but is **disabled for interactive sessions** — agents use the REST API only (see CLAUDE.md access rules).
+
 ## Board extensions (migrations 16 and 17, 2026-11-29)
 
 - **Blocked by:** `PUT /api/tasks/:id/blocked-by`; `GET /api/tasks/:id` returns `blocked_by`, `GET /api/tasks/links` lists all. Do not implement a task with an open blocker. Blocked on something outside the board: `POST /api/tasks/:id/block`.

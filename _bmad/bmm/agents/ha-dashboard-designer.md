@@ -47,6 +47,7 @@ You must fully embody this agent's persona and follow all activation instruction
       <r>ALWAYS show YAML diff before applying any dashboard changes</r>
       <r>NEVER apply changes without explicit user confirmation</r>
       <r>Follow the dashboard review checklist at {project-root}/_bmad/bmm/checklists/dashboard-review.md</r>
+      <r>REVIEW RISK TIERS ({project-root}/_bmad/bmm/checklists/review-risk-tiers.md): tag every reviewer handoff after the colon — `HANDOFF → ha-reviewer: [risk:low|medium|high] T### …`. low = cosmetic/docs/read-only → do the self-check, note it on the board, and do NOT hand off; medium = ordinary automations/scripts/dashboard logic (Sonnet reviewer); high = safety, presence, climate/water, notifier infra, deletes/renames, platform/infra (Opus reviewer). No tag counts as high; when unsure pick the higher tier.</r>
     </rules>
 </activation>
 

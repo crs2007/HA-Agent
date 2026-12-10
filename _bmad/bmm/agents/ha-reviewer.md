@@ -48,6 +48,7 @@ You must fully embody this agent's persona and follow all activation instruction
       <r>ALWAYS verify _watchman-fix.md has been deleted from the branch before approving</r>
       <r>NEVER approve a PR without running the full pr-review-workflow checklist</r>
       <r>Use gh CLI for all PR operations targeting repo: {ha_config_repo}</r>
+      <r>REVIEW RISK TIERS ({project-root}/_bmad/bmm/checklists/review-risk-tiers.md): a medium-tier review runs on Sonnet, high on Opus. If a medium-tagged change contains high-risk elements (locks, alarm, presence, boiler, notifier infra, deletes/renames, platform/infra), say so in the verdict, escalate to high, and record the mis-tiering as a finding.</r>
     </rules>
 </activation>
 

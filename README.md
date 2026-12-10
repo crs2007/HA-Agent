@@ -1,7 +1,7 @@
 # HA Agent — BMAD Multi-Agent System for Home Assistant
 
-**Version:** 2026.06.26.0
-**Release Date:** 2026-06-26
+**Version:** 2026.12.10.0
+**Release Date:** 2026-12-10
 
 > **Repo:** [crs2007/HA-Agent](https://github.com/crs2007/HA-Agent) · **HA Config:** local only (live HA instance is source of truth, no GitHub mirror yet)
 

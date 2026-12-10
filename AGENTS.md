@@ -48,7 +48,7 @@ Claude Code uses `.claude/skills/ha-*/SKILL.md`; VS Code Copilot uses `.github/a
 | Developer | Dev | Automations, scripts, bug fixes, version control, watchman PRs | sonnet |
 | Reviver | Watch | Watchman reports, entity health, GitHub Issues/PRs | sonnet |
 | Reviewer | Quinn-HA | Review watchman PRs, validate config, approve/reject | opus |
-| Task Manager | Tix | BMAD pipeline task queue (triage, routing, reporting) | sonnet |
+| Task Manager | Tix | BMAD pipeline task queue (triage, routing, reporting) | sonnet (haiku OK for board chores) |
 
 Each agent must, on activation: load `_bmad/bmm/config.yaml` (session variables like
 `{user_name}`, `{communication_language}`, `{ha_config_repo}`), load its mapped knowledge
@@ -60,8 +60,12 @@ files from `_bmad/bmm/knowledge/`, connect to HA via MCP, then present a numbere
 - **ha-mcp** (primary): entity states, service calls, dashboard CRUD, automation management
 - **homeassistant** (fallback): HA native MCP / Assist pipeline tools
 - **proxmox** (stdio): Proxmox VE management — VM/LXC lifecycle, snapshots, storage
-- **mssql**: TaskManager DB — Tix's task pipeline (primary data path)
+- **mssql**: TaskManager DB — used only by the orchestrator's eval; agents use the board REST API
 - Plus `github`, `context7`, `tavily`, `ssh`, `playwright`, `immich`
+
+In Claude Code, `immich`, `playwright`, `ssh`, `tavily`, `ha-mcp-alternative` and `mssql` are
+disabled for interactive sessions (`.claude/settings.local.json`) to keep starting context small;
+enable one on demand via `/mcp`.
 
 Claude Code reads MCP servers from `.mcp.json`. VS Code Copilot agents read them from
 `.vscode/mcp.json`, which is **secret-free** — credentials are prompted via `${input:...}`
@@ -102,6 +106,12 @@ constraints · budget**. Cost is iterations, not tokens. Don't loop one-shot/exp
 uncheckable work. ⛔ Any loop that could edit HA config MUST pull live state first and route
 the edit through the human-review (draft PR) gate — never edit live config unattended.
 Full details: `_bmad/bmm/knowledge/loop-engineering.md`.
+
+**Context & cost discipline:** every model call re-reads the whole conversation, so cost is
+the area under the context curve. Default to the cheaper model (Sonnet; Opus only for the
+Reviewer and genuinely hard work), keep one task per session, and at ~150K context hand off
+to a fresh session via a short note in `.claude/handoffs/`. Review is **risk-tiered**
+(`_bmad/bmm/checklists/review-risk-tiers.md`): tag handoffs `HANDOFF → ha-reviewer: [risk:low|medium|high] …`.
 
 ## Key Conventions
 

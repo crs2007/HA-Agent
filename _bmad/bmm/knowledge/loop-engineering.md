@@ -70,6 +70,46 @@ Inside a loop the spend is no longer one call but **how many times the loop goes
   the check before anything else.
 - **Failing fast is cost control.** The stop condition protects the bill as much as the codebase.
 
+## Context & cost discipline
+
+> Source: Amit Raz (@razamit), thread of 2026-12-09 on where his Claude Code quota went.
+> Our own numbers: `_bmad-output/usage-baseline-2026-12-10.md` (measured with `tools/usage-report.js`).
+
+**The model:** the model has no memory between calls. Every call, including a tool call or a
+`git status`, re-sends the whole conversation. The re-read cost of a session is therefore the
+**area under its context curve**: a session twice as long costs about **4×** in re-reads, because
+both the number of calls and the context height grow. Caching makes re-reads cheap per token, but
+at 300–800K context they still dominate.
+
+**Our baseline (≈30 days to 2026-12-10):** 63% of spend was re-reading old context (Amit: 32%);
+Opus was 86% of spend; sessions that grew past 200K were 58–72% of each project's cost.
+School-Hours-Schedule alone was 69% of all usage.
+
+**Rules (all projects; user-level settings carry them):**
+
+1. **Sonnet by default.** `~/.claude/settings.json` sets `model: sonnet` (effort medium). Switch to
+   Opus (`/model opus`) only for the Reviewer and genuinely hard design/debug work. Switch at a
+   session start: the prompt cache is per model, so switching mid-session re-writes the whole context.
+2. **One task per session; hand off at ~150K.** The status line (`~/.claude/statusline.js`) shows
+   context size and cost: yellow at 150K, red at 250K. At a natural task boundary run `/handoff`,
+   which writes a ≤1.5K-token note to `.claude/handoffs/` (and a board note), then `/clear` and continue.
+   **Handoff only pays if the new session starts small:** pointers (paths, task ids, SHAs), never pasted logs.
+3. **Auto-compact at ~300K is a safety net, not the plan** (`autoCompactWindow: 300000`). Compaction
+   itself costs a full re-read plus a summary, and loses detail. Hand off at task boundaries instead
+   (Boaz's reply to the thread: don't compact mid-task; cache hits matter).
+4. **Broad reads go to subagents.** An Explore subagent reading 30 files returns a summary; the main
+   context never carries those files. Splitting one 50-call job into two 25-call jobs cut re-reads by
+   36% in Amit's numbers, even after each subagent's fixed start cost.
+5. **Keep the starting context lean.** Rarely used MCP servers are disabled per project
+   (`disabledMcpjsonServers`), the memory index stays one short line per memory, and CLAUDE.md
+   carries rules + pointers, not reference detail.
+6. **Review by risk, not by habit.** `_bmad/bmm/checklists/review-risk-tiers.md`: low = self-check,
+   medium = Sonnet reviewer, high = Opus reviewer.
+7. **Headless runs carry caps.** Sweeps pass `--effort medium --max-budget-usd` (default $4, upgrade
+   check $6; past sweeps cost $0.70–1.70). Use full model ids (`claude-sonnet-5-5`): the standalone
+   CLI resolves the `sonnet` alias to an older model.
+8. **Measure, don't guess.** `node tools/usage-report.js --since <date>` before/after any change.
+
 ## When NOT to loop
 
 - **One-shot edits** — finishable in a single pass; a loop is pure overhead.

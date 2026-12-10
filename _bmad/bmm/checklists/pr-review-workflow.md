@@ -2,6 +2,10 @@
 
 Step-by-step process for the Reviewer (Quinn-HA) agent to validate watchman PR changes.
 
+> **Depth follows risk:** see `review-risk-tiers.md`. Medium-tier changes get this workflow on Sonnet;
+> high-tier changes get the full workflow on Opus plus live-state verification. Escalate a mis-tiered
+> change to high and record the mis-tiering as a finding.
+
 ## 1. Select PR to Review
 
 - [ ] List PRs needing review: `gh pr list --repo {ha_config_repo} --label "status:needs-review" --state open`

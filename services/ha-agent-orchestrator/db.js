@@ -100,7 +100,17 @@ async function deleteConversation(conversationId) {
 // verdict button) or null if memory is unavailable.
 async function recordRun(r) {
   if (!available) return null;
-  const res = await pool.request()
+  const req = pool.request();
+  // Cost telemetry (schema 18). Sent only when RUN_COST_COLUMNS=1, because the
+  // pre-18 proc rejects unknown parameters ("too many arguments").
+  if (process.env.RUN_COST_COLUMNS === '1') {
+    req
+      .input('cache_read_tokens',  sql.Int,            r.cacheReadTokens ?? null)
+      .input('cache_write_tokens', sql.Int,            r.cacheWriteTokens ?? null)
+      .input('cost_usd',           sql.Decimal(10, 4), r.costUsd ?? null)
+      .input('task_id',            sql.VarChar(8),     r.taskId ?? null);
+  }
+  const res = await req
     .input('conversation_id', sql.UniqueIdentifier,  r.conversationId || null)
     .input('chain_id',        sql.UniqueIdentifier,  r.chainId || null)
     .input('agent',           sql.NVarChar(60),      r.agent)

@@ -48,14 +48,31 @@ const { spawn, execSync } = require('child_process');
 const ROOT = path.join(__dirname, '..', '..');
 const MCP_JSON = path.join(ROOT, '.mcp.json');
 
-// Claude Code accepts both aliases and full ids; aliases are the most stable
-// across CLI versions, so map our reference ids down to them when we can.
+// Pass FULL model ids. Aliases resolve per CLI version: the standalone
+// ~/.local/bin/claude.exe (2.1.114) maps `sonnet` to Sonnet 4.6, so aliases
+// silently ran headless work on older models (verified 2026-12-10). Legacy ids
+// from older callers / saved console state are upgraded to the current family.
 const MODEL_ALIAS = {
-  'claude-opus-4-8': 'opus',
-  'claude-sonnet-4-6': 'sonnet',
-  'claude-haiku-4-5-20251001': 'haiku',
+  opus: 'claude-opus-5-5',
+  sonnet: 'claude-sonnet-5-5',
+  haiku: 'claude-haiku-5-5',
+  'claude-opus-4-8': 'claude-opus-5-5',
+  'claude-opus-4-7': 'claude-opus-5-5',
+  'claude-sonnet-4-6': 'claude-sonnet-5-5',
+  'claude-haiku-4-5-20251001': 'claude-haiku-5-5',
 };
-const mapModel = m => MODEL_ALIAS[m] || m || 'sonnet';
+const mapModel = m => MODEL_ALIAS[m] || m || 'claude-sonnet-5-5';
+
+// Reasoning effort per model family (cost discipline, loop-engineering.md):
+// Opus is used deliberately for high-stakes work; Sonnet is the workhorse;
+// Haiku does chores. Override all with CLAUDE_CODE_RUN_EFFORT.
+function effortFor(model) {
+  if (process.env.CLAUDE_CODE_RUN_EFFORT) return process.env.CLAUDE_CODE_RUN_EFFORT;
+  const m = mapModel(model);
+  if (m.includes('opus')) return 'high';
+  if (m.includes('haiku')) return 'low';
+  return 'medium';
+}
 
 // Standard native-installer binary locations (the installer drops a real exe,
 // not an npm cli.js). Spawned directly — a true executable needs no shell, so
@@ -187,6 +204,10 @@ function cliTiming(obj) {
   const out = {};
   if (Number.isFinite(wall)) out.cliDurationMs = wall;
   if (Number.isFinite(api))  out.cliApiDurationMs = api;
+  // Client-side cost estimate. NOTE: in warm-pool mode the CLI session spans
+  // several turns, so this may be cumulative for the process, not per run.
+  const cost = Number(obj.total_cost_usd);
+  if (Number.isFinite(cost)) out.costUsd = cost;
   return out;
 }
 
@@ -202,6 +223,7 @@ async function* runClaudeCodeOneShot({ model, system, prompt, tools = [], histor
     '--output-format', 'stream-json',
     '--verbose',                       // required for stream-json under --print
     '--model', mapModel(model),
+    '--effort', effortFor(model),
     '--append-system-prompt', system,
     '--permission-mode', 'default',    // non-allowlisted tools auto-deny headless
     '--mcp-config', mcpConfig,
@@ -408,6 +430,7 @@ function spawnWarm({ model, tools = [], allowWrites, servers }) {
     '--output-format', 'stream-json',
     '--verbose',
     '--model', mapModel(model),
+    '--effort', effortFor(model),
     '--permission-mode', 'default',
     '--mcp-config', mcpConfig,
     '--strict-mcp-config',
