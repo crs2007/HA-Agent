@@ -387,7 +387,7 @@ const _creating = new Map();    // key -> Promise<WarmProc> (dedupe concurrent c
 // so give it the exact tool name + select syntax to load, or it flails the same
 // way the cold path did. A known lightweight read per server confirms the link.
 function warmupPrompt(servers = []) {
-  const hint = servers.includes('ha-mcp') ? 'mcp__ha-mcp__ha_search_entities'
+  const hint = servers.includes('ha-mcp') ? 'mcp__ha-mcp__ha_search'
     : servers.includes('mssql') ? 'mcp__mssql__task_list'
     : null;
   return 'Connection warm-up only. '

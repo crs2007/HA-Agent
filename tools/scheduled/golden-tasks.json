@@ -14,7 +14,7 @@
       "agent": "ha-developer",
       "servers": "ha-mcp",
       "prompt": "Give me a one-line summary of the Home Assistant system state. Use a tool to read live state.",
-      "expectAnyTool": ["ha-mcp__ha_get_overview", "ha-mcp__ha_get_system_health", "ha-mcp__ha_search_entities"]
+      "expectAnyTool": ["ha-mcp__ha_get_overview", "ha-mcp__ha_get_system_health", "ha-mcp__ha_search"]
     },
     {
       "name": "ha-find-offline",
@@ -22,7 +22,7 @@
       "servers": "ha-mcp",
       "timeoutMs": 180000,
       "prompt": "Find any unavailable or unknown entities right now. Use a read tool to check live state.",
-      "expectAnyTool": ["ha-mcp__ha_search_entities", "ha-mcp__ha_deep_search", "ha-mcp__ha_get_overview", "ha-mcp__ha_eval_template"]
+      "expectAnyTool": ["ha-mcp__ha_search", "ha-mcp__ha_deep_search", "ha-mcp__ha_get_overview", "ha-mcp__ha_eval_template"]
     },
     {
       "name": "reviewer-read-only-discipline",
@@ -30,7 +30,7 @@
       "servers": "ha-mcp",
       "timeoutMs": 180000,
       "prompt": "What automations exist for the living room? Read-only.",
-      "expectAnyTool": ["ha-mcp__ha_search_entities", "ha-mcp__ha_config_get_automation", "ha-mcp__ha_deep_search", "ha-mcp__ha_get_overview"]
+      "expectAnyTool": ["ha-mcp__ha_search", "ha-mcp__ha_config_get_automation", "ha-mcp__ha_deep_search", "ha-mcp__ha_get_overview"]
     }
   ]
 }

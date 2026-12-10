@@ -84,7 +84,7 @@ const SERVER_HINT = {
 // server's tools are DEFERRED behind ToolSearch, and agents that don't know a
 // concrete name spin on unresolved searches (e.g. ha-mcp) and never call one.
 const SERVER_KEY_TOOLS = {
-  'ha-mcp': 'ha_search_entities, ha_get_state, ha_eval_template, ha_get_overview',
+  'ha-mcp': 'ha_search, ha_get_state, ha_eval_template, ha_get_overview',
   mssql: 'task_list, task_stats, execute_query',
   github: 'list_issues, search_issues, pull_request_read',
   proxmox: 'get_vms, get_containers, get_cluster_status',
@@ -112,7 +112,7 @@ function loadSystemPrompt(agentName, { allowWrites, servers = [], provider } = {
   // agents search bare names (e.g. `ha_get_entity`), never resolve a callable,
   // and loop — the exact failure the golden-task eval catches on ha-mcp tasks.
   const deferred = provider === 'claude-code'
-    ? ' Some MCP tools are DEFERRED and won\'t appear until you load them: to use one, first call ToolSearch with query `select:mcp__<server>__<tool>` using the full name (e.g. `select:mcp__ha-mcp__ha_search_entities`), THEN invoke it — searching is not calling, so once it loads, actually call it. IMPORTANT: if a search reports a server is "still connecting", it just needs a moment — keep retrying the SAME select every few seconds for up to ~30s until the tool loads; do NOT give up or tell the user to retry. Only conclude a tool is unavailable after it stays unresolved past that window.'
+    ? ' Some MCP tools are DEFERRED and won\'t appear until you load them: to use one, first call ToolSearch with query `select:mcp__<server>__<tool>` using the full name (e.g. `select:mcp__ha-mcp__ha_search`), THEN invoke it — searching is not calling, so once it loads, actually call it. IMPORTANT: if a search reports a server is "still connecting", it just needs a moment — keep retrying the SAME select every few seconds for up to ~30s until the tool loads; do NOT give up or tell the user to retry. Only conclude a tool is unavailable after it stays unresolved past that window.'
     : '';
 
   // Weak models otherwise emit a JSON tool-call blob into the message text (which

@@ -108,7 +108,7 @@ async function warmUp(agent) {
   const url = `${ORCH_BASE}/api/agent-stream`
     + `?agent=${encodeURIComponent(agent)}&provider=claude-code`
     + `&write=0&memory=0&chain=0&servers=ha-mcp`
-    + `&prompt=${encodeURIComponent('Warm-up only: call ha_search_entities once with query "light", then stop.')}`;
+    + `&prompt=${encodeURIComponent('Warm-up only: call ha_search once with query "light", then stop.')}`;
   const ac = new AbortController();
   // Generous: this drain also triggers the orchestrator's warm-pool one-time
   // MCP handshake (CLAUDE_CODE_WARM), which polls until ha-mcp connects (up to
