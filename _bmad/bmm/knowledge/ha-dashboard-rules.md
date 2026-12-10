@@ -18,20 +18,28 @@
 - Amber: `rgba(249, 180, 45)`
 - Coral: `rgba(223, 130, 108)`
 
+## Dark / Light Mode (follows the device)
+Since 2026-12-10 the dashboards switch dark/light with the device's OS/browser setting:
+- **Backend default theme = `Mushroom` for both light and dark.** A user profile set to "Use default theme" + mode **Auto** follows the device. Never edit `themes/mushroom/*.yaml` (HACS overwrites them).
+- **`tab-glass`** (Home view theme, `themes/tab-glass.yaml`) has `modes: light/dark` and defines the glass variables per mode: `--glass-bg`, `--glass-border`, `--glass-shadow`, `--glass-shadow-hover`, `--glass-overlay`, `--glass-view-bg`.
+- **Never hardcode white/black surfaces, borders or text** in card_mod. Use `var(--glass-*)` for glass and `var(--primary-text-color)` / `var(--secondary-text-color)` for text, always with the old literal as the fallback so the card still renders outside tab-glass.
+- **Exceptions (intentionally fixed):** overlays on camera images, accent/brand colors (they read on both backgrounds), the Calendar view (it sits on a random photo background, so its white text and dark glass must not flip), and person-tracker `layout: "glass"` (the card draws its own dark gradient and ignores `card_background`).
+- Verify both modes with Playwright `browser_emulate_media colorScheme: light|dark`.
+
 ## Glassmorphism Standard
-The default glass style for Home view cards:
+The default glass style for Home view cards (mode-aware, see above):
 ```css
 ha-card {
   backdrop-filter: blur(12px) saturate(140%);
   -webkit-backdrop-filter: blur(12px) saturate(140%);
-  background: rgba(255, 255, 255, 0.08) !important;
-  border: 1px solid rgba(255, 255, 255, 0.15) !important;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+  background: var(--glass-bg, rgba(255, 255, 255, 0.08)) !important;
+  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.15)) !important;
+  box-shadow: 0 4px 20px var(--glass-shadow, rgba(0, 0, 0, 0.25));
 }
 ```
 - For `mushroom-template-card` nav buttons: add via `card_mod.style`
-- For `button-card` cards: add via `styles.card` array properties + slightly tinted background gradient (e.g., `rgba(R, G, B, 0.08)` matching the card's theme color)
-- Person-tracker-card: uses `layout: "glass"` with `card_background: "rgba(255, 255, 255, 0.08)"` and `card_border_radius: "16px"`
+- For `button-card` cards: add via `styles.card` array properties + slightly tinted background gradient (e.g., `rgba(R, G, B, 0.08)` matching the card's theme color; colored tints are fine in both modes)
+- Person-tracker-card: uses `layout: "glass"` with `card_background: "var(--glass-bg, rgba(255, 255, 255, 0.08))"` and `card_border_radius: "16px"`. Note: the glass layout ignores `card_background` and stays dark in both modes.
 - Front door card: glass backdrop with conditional border color based on lock state
 
 ## New Rooms Design Card Pattern
