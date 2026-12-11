@@ -98,6 +98,7 @@ Repeatable work should run as **loops**, not hand-typed prompts. This project is
 - Define loopable tasks as a `/goal` contract: **end state · evidence (live MCP check) · constraints · budget** (max attempts/consecutive failures).
 - Cost is **iterations, not tokens** — track cost-per-finished-task; a weak verifier is the most expensive bug.
 - **Don't loop** one-shot, exploratory, or uncheckable work.
+- **First trigger:** the orchestrator's free-model runner (`FREE_RUNNER=1`, `services/ha-agent-orchestrator/free-runner.js`) works eligible board tasks read-only with OpenRouter `:free` models only ($0), posts a proposal (`planned` → reviewer), and asks Sharon via `/api/x/decision` when needed. Free endpoints may log prompts — keep secrets out of task text.
 - ⛔ Any loop that could edit HA config MUST pull live state first and route the edit through the human-review (draft PR) gate — never edit live config unattended. See the live-instance-first rule below.
 
 Full details: `_bmad/bmm/knowledge/loop-engineering.md`.

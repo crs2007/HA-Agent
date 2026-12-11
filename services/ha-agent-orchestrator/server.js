@@ -29,6 +29,8 @@ const {
   parseTaskId, normalizeTaskId, taskIdForHop,
 } = require('./handoff');
 const db = require('./db');
+const { FreeRunner } = require('./free-runner');
+const { selectModels, keyStatus } = require('./openrouter-models');
 
 const PORT = process.env.ORCH_PORT || 3002;
 const SCHED_DIR = path.join(__dirname, '..', '..', 'tools', 'scheduled');
@@ -44,6 +46,18 @@ let claudeReady = false;
 // picks which servers to expose per run. See mcp-manager.js.
 const mcp = new McpManager();
 let mcpReady = false;
+
+// Free OpenRouter models (`:free` only — providers.js assertFreeModels re-checks
+// every call). providerStatus() is sync, so the per-tier picks are a snapshot of
+// the live catalog taken at startup (refreshOpenrouterTiers). The free runner is
+// created only when FREE_RUNNER=1.
+let openrouterTiers = {};
+let freeRunner = null;
+async function refreshOpenrouterTiers() {
+  if (!process.env.OPENROUTER_API_KEY) return;
+  const top = async profile => (await selectModels({}, { profile, max_models: 1 })).models[0];
+  openrouterTiers = { high: await top('reasoning'), balanced: await top('code'), fast: await top('fast') };
+}
 
 // Comma-separated env override (e.g. OPENAI_MODELS=gpt-4o,gpt-4o-mini); empty → [].
 function envModels(name) {
@@ -84,6 +98,11 @@ function providerStatus() {
       !!(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY),
       { high: 'gemini-2.5-pro', balanced: 'gemini-2.5-flash', fast: 'gemini-2.5-flash-lite' },
       'balanced', envModels('GEMINI_MODELS')),
+    // Free models only ($0). OPENROUTER_MODELS (high→balanced→fast) overrides the
+    // startup catalog picks; a non-`:free` id is refused at call time.
+    openrouter: tierEntry(
+      !!process.env.OPENROUTER_API_KEY, openrouterTiers,
+      'balanced', envModels('OPENROUTER_MODELS')),
     ollama: {
       configured: true,
       base: process.env.OLLAMA_BASE_URL || 'http://localhost:11434/v1',
@@ -115,6 +134,25 @@ app.get('/api/health', (req, res) =>
 app.get('/api/providers', (req, res) => res.json(providerStatus()));
 
 app.get('/api/orch/agents', (req, res) => res.json(parseRoster()));
+
+// ── Free-model runner (free-runner.js) ───────────────────────────────────────
+app.get('/api/free-runner/status', async (req, res) => {
+  const quota = process.env.OPENROUTER_API_KEY ? await keyStatus() : null;
+  if (!freeRunner) return res.json({ enabled: false, reason: process.env.FREE_RUNNER === '1' ? 'OPENROUTER_API_KEY not set' : 'FREE_RUNNER is not 1', quota });
+  res.json({ ...freeRunner.status(), quota });
+});
+
+// Run one tick now. ?task=T123 targets one task (still subject to the safety
+// rules); without it, the runner picks the next eligible task. Works even when
+// the timer is off (FREE_RUNNER=0) as long as OPENROUTER_API_KEY is set.
+app.post('/api/free-runner/run-now', async (req, res) => {
+  if (!process.env.OPENROUTER_API_KEY) return res.status(400).json({ error: 'OPENROUTER_API_KEY not set' });
+  if (!mcpReady) return res.status(503).json({ error: 'MCP not ready' });
+  const runner = freeRunner || (freeRunner = new FreeRunner(mcp));
+  const onlyId = normalizeTaskId(req.query.task) || null;
+  try { res.json(await runner.tick(onlyId)); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
 
 // Connected MCP servers + per-server tool counts, for the console's server picker.
 app.get('/api/orch/mcp-servers', (req, res) => res.json(mcp.servers));
@@ -343,6 +381,7 @@ app.get('/api/agent-stream', async (req, res) => {
           if (ev.cliDurationMs != null) cliDurationMs = ev.cliDurationMs;
           if (ev.cliApiDurationMs != null) cliApiDurationMs = ev.cliApiDurationMs;
           if (ev.costUsd != null) costUsd = ev.costUsd;
+          else if (provider === 'openrouter') costUsd = 0;   // `:free` only (assertFreeModels)
           if (ev.note === 'max turns reached') hitMax = true;
         }
         else if (ev.type === 'text' && ev.text) assistantText += (assistantText ? '\n' : '') + ev.text;
@@ -458,6 +497,17 @@ app.get('/api/agent-stream', async (req, res) => {
       : 'Claude Code CLI not found — "claude-code" provider disabled (install & log in `claude`, or set CLAUDE_CLI_JS)');
   } catch (e) {
     console.error('Claude Code probe failed ("claude-code" provider disabled):', e.message);
+  }
+  try {
+    await refreshOpenrouterTiers();
+    if (process.env.OPENROUTER_API_KEY)
+      console.log(`OpenRouter free models — high=${openrouterTiers.high} balanced=${openrouterTiers.balanced} fast=${openrouterTiers.fast}`);
+  } catch (e) {
+    console.error('OpenRouter catalog unavailable ("openrouter" provider has no default models):', e.message);
+  }
+  if (process.env.FREE_RUNNER === '1' && mcpReady) {
+    freeRunner = new FreeRunner(mcp);
+    freeRunner.start(Number(process.env.FREE_RUNNER_INTERVAL_MIN) || 15);
   }
   app.listen(PORT, () => console.log(`HA Agent Orchestrator on http://localhost:${PORT}`));
 })();

@@ -134,19 +134,66 @@ async function* runAnthropic({ model, system, prompt, tools, callTool, history =
   yield { type: 'done', usage: null, note: 'max turns reached' };
 }
 
-async function* runOpenAICompatible({ provider, model, system, prompt, tools, callTool, history = [] }) {
+function openAIClient(provider) {
   const OpenAI = require('openai');
-  const client =
-    provider === 'ollama'
-      ? new OpenAI({ baseURL: process.env.OLLAMA_BASE_URL || 'http://localhost:11434/v1', apiKey: 'ollama' })
-      : provider === 'gemini'
-        ? new OpenAI({
-            // Google exposes an OpenAI-compatible endpoint, so Gemini reuses this
-            // same loop — only the baseURL/key differ (like Ollama).
-            baseURL: process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai/',
-            apiKey: process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY,
-          })
-        : new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+  if (provider === 'ollama')
+    return new OpenAI({ baseURL: process.env.OLLAMA_BASE_URL || 'http://localhost:11434/v1', apiKey: 'ollama' });
+  if (provider === 'gemini')
+    return new OpenAI({
+      // Google exposes an OpenAI-compatible endpoint, so Gemini reuses this
+      // same loop — only the baseURL/key differ (like Ollama).
+      baseURL: process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai/',
+      apiKey: process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY,
+    });
+  if (provider === 'openrouter')
+    return new OpenAI({
+      baseURL: process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1',
+      apiKey: process.env.OPENROUTER_API_KEY,
+      // Free endpoints are rate-limited (20/min); retries are handled below
+      // with our own backoff so a 429 doesn't silently burn the daily quota.
+      maxRetries: 0,
+      defaultHeaders: { 'HTTP-Referer': 'http://localhost:3002', 'X-Title': 'HA_Agent' },
+    });
+  return new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+}
+
+// OpenRouter: FREE MODELS ONLY. Every model id (primary + fallbacks) must be a
+// `:free` variant that the live catalog prices at 0 — otherwise refuse, so a
+// typo or a catalog change can never spend credits.
+async function assertFreeModels(ids) {
+  const { isFreeModel } = require('./openrouter-models');
+  for (const id of ids) {
+    if (!(await isFreeModel(id))) throw new Error(`OpenRouter model "${id}" is not a free (:free, $0) model — refused`);
+  }
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// One chat completion with backoff on 429/5xx (OpenRouter free tier is 20 rpm).
+async function createWithRetry(client, body, provider) {
+  const attempts = provider === 'openrouter' ? 4 : 1;
+  for (let i = 0; ; i++) {
+    try { return await client.chat.completions.create(body); }
+    catch (e) {
+      const status = e.status || e.response?.status;
+      const retryable = status === 429 || status === 502 || status === 503;
+      if (!retryable || i >= attempts - 1) throw e;
+      const ra = Number(e.headers?.['retry-after']);
+      await sleep(Number.isFinite(ra) && ra > 0 ? ra * 1000 : 4000 * 2 ** i);
+    }
+  }
+}
+
+async function* runOpenAICompatible({ provider, model, system, prompt, tools, callTool, history = [], fallbackModels = [], maxTurns }) {
+  const client = openAIClient(provider);
+  const routing = {};
+  if (provider === 'openrouter') {
+    const all = [model, ...fallbackModels.filter(m => m && m !== model)];
+    await assertFreeModels(all);
+    // OpenRouter's server-side fallback: if the primary is rate-limited or
+    // down mid-run, it continues on the next free model in the list.
+    if (all.length > 1) routing.models = all.slice(0, 3);
+  }
 
   const otools = toOpenAITools(tools);
   const messages = [
@@ -155,11 +202,16 @@ async function* runOpenAICompatible({ provider, model, system, prompt, tools, ca
     { role: 'user', content: prompt },
   ];
 
-  for (let turn = 0; turn < MAX_TURNS; turn++) {
-    const resp = await client.chat.completions.create({
-      model, messages,
+  const turns = maxTurns || MAX_TURNS;
+  for (let turn = 0; turn < turns; turn++) {
+    const resp = await createWithRetry(client, {
+      model, messages, ...routing,
       ...(otools.length ? { tools: otools, tool_choice: 'auto' } : {}),
-    });
+    }, provider);
+    // OpenRouter reports errors from the upstream provider inside a 200 body.
+    if (resp.error) throw new Error(`${provider}: ${resp.error.message || JSON.stringify(resp.error)}`);
+    if (!resp.choices || !resp.choices.length) throw new Error(`${provider}: empty response (no choices)`);
+    if (resp.model && resp.model !== model) yield { type: 'model', model: resp.model };
     const msg = resp.choices[0].message;
     const calls = msg.tool_calls || [];
     if (msg.content) {
@@ -189,4 +241,4 @@ async function* runOpenAICompatible({ provider, model, system, prompt, tools, ca
   yield { type: 'done', usage: null, note: 'max turns reached' };
 }
 
-module.exports = { runAgent, filterTools, isReadOnlyTool, probeClaudeCli };
+module.exports = { runAgent, filterTools, isReadOnlyTool, probeClaudeCli, FABRICATED_TOOLCALL };

@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>HA Agent Console</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>">
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -225,6 +226,17 @@
   .run-foot .vbtn.on { border-color: var(--inprogress); background: var(--inprogress-bg); }
   .meta-line { font-size: 12px; color: var(--text-muted); }
 
+  .decisions { display: flex; flex-direction: column; gap: 10px; }
+  .decision { background: var(--surface2); border: 1px solid var(--inprogress); border-radius: 8px; padding: 10px 12px; }
+  .decision .dq { font-weight: 600; margin: 4px 0 8px; }
+  .decision .dctx { font-size: 12px; color: var(--text-muted); white-space: pre-wrap; margin-bottom: 8px; max-height: 6em; overflow-y: auto; }
+  .decision .dopts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .decision .dopt { text-align: left; max-width: 320px; }
+  .decision .dopt small { display: block; font-weight: 400; opacity: .8; }
+  .decision .dopt.rec { border: 2px solid var(--accent); }
+  .decision input[type=text] { flex: 1; min-width: 180px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 13px; }
+  .fr-status { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; font-size: 13px; margin-bottom: 10px; }
+
   .hidden { display: none !important; }
 </style>
 </head>
@@ -288,6 +300,15 @@
   </div>
 </section>
 
+<!-- Decisions + free-model runner -->
+<section>
+  <div class="section-title">🙋 Decisions &amp; Free Runner <span class="muted">— agents waiting for your choice; free OpenRouter runner (:3002)</span></div>
+  <div class="run-panel">
+    <div class="fr-status" id="fr-status"></div>
+    <div class="decisions" id="decisions"></div>
+  </div>
+</section>
+
 <!-- Roster -->
 <section>
   <div class="section-title">🧩 Agent Roster</div>
@@ -343,6 +364,7 @@
       renderRoster(ROSTER, pipeline.tasks || []);
       renderLanes(ROSTER, pipeline.tasks || []);
       renderScheduled(sched);
+      loadDecisions();
       document.getElementById('refresh-note').textContent =
         'Updated ' + new Date().toLocaleTimeString();
     } catch (e) {
@@ -492,6 +514,84 @@
     }
   }
 
+  // ── Decisions (board :3001, same origin) + free runner status (:3002) ──
+  // Skip a re-render while Sharon is typing a free-text answer, so the 15s
+  // auto-refresh doesn't wipe it.
+  async function loadDecisions() {
+    const wrap = document.getElementById('decisions');
+    if (wrap.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+    const [decs, fr] = await Promise.all([
+      fetch('/api/x/decisions').then(r => r.json()).catch(() => null),
+      fetch(ORCH_BASE + '/api/free-runner/status').then(r => r.json()).catch(() => null),
+    ]);
+    renderFreeRunner(fr);
+    wrap.innerHTML = '';
+    if (!Array.isArray(decs)) { wrap.appendChild(el('div', 'muted', 'Could not load decisions.')); return; }
+    if (!decs.length) { wrap.appendChild(el('div', 'muted', 'No decisions waiting.')); return; }
+    for (const { task_id, title, decision: d } of decs) {
+      const card = el('div', 'decision');
+      card.innerHTML =
+        '<div><span class="tc-id">' + esc(task_id) + '</span> ' + esc(title) +
+        (d.by ? ' <span class="muted">· asked by ' + esc(d.by) + '</span>' : '') + '</div>' +
+        '<div class="dq">' + esc(d.question) + '</div>' +
+        (d.context ? '<div class="dctx">' + esc(d.context) + '</div>' : '');
+      const opts = el('div', 'dopts');
+      for (const o of d.options || []) {
+        const rec = o.key === d.recommended;
+        const b = el('button', 'btn btn-ghost dopt' + (rec ? ' rec' : ''),
+          (rec ? '⭐ ' : '') + esc(o.key) + ') ' + esc(o.label) + (o.detail ? '<small>' + esc(o.detail) + '</small>' : ''));
+        b.onclick = () => answerDecision(task_id, { key: o.key });
+        opts.appendChild(b);
+      }
+      const txt = el('input'); txt.type = 'text'; txt.placeholder = 'Or answer in your own words…';
+      const send = el('button', 'btn btn-primary', 'Send');
+      send.onclick = () => txt.value.trim() && answerDecision(task_id, { text: txt.value.trim() });
+      opts.appendChild(txt); opts.appendChild(send);
+      card.appendChild(opts);
+      wrap.appendChild(card);
+    }
+  }
+
+  async function answerDecision(id, body) {
+    try {
+      const r = await fetch('/api/x/decision/' + encodeURIComponent(id) + '/answer', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...body, by: 'console' }),
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.status);
+      document.activeElement && document.activeElement.blur();
+      loadDecisions();
+    } catch (e) { showError('Answer not saved: ' + e.message); }
+  }
+
+  function renderFreeRunner(fr) {
+    const wrap = document.getElementById('fr-status');
+    if (!fr) { wrap.innerHTML = '<span class="muted">Free runner: orchestrator offline (:3002).</span>'; return; }
+    const q = fr.quota && fr.quota.free;
+    const last = fr.last ? (fr.last.task ? fr.last.task + ' → ' + (fr.last.outcome || '') : (fr.last.skipped || '')) : '—';
+    wrap.innerHTML =
+      '<span>🆓 Free runner: <b>' + (fr.enabled ? 'on' + (fr.intervalMin ? ' (every ' + fr.intervalMin + ' min)' : '') : 'off') + '</b>' +
+        (fr.reason ? ' <span class="muted">— ' + esc(fr.reason) + '</span>' : '') + '</span>' +
+      (fr.state ? '<span class="muted">today: ' + fr.state.tasks + '/' + (fr.config ? fr.config.max_tasks_per_day : '?') + ' tasks</span>' : '') +
+      (q ? '<span class="muted">quota: ' + q.remaining + '/' + q.limit + ' requests left</span>' : '') +
+      '<span class="muted">last: ' + esc(last) + '</span>';
+    const btn = el('button', 'btn btn-ghost', fr.busy ? 'Working…' : 'Run now ▶');
+    btn.disabled = !!fr.busy;
+    btn.onclick = async () => {
+      const task = window.prompt('Task id to work (blank = next eligible):', '');
+      if (task === null) return;
+      btn.disabled = true; btn.textContent = 'Working…';
+      try {
+        const r = await fetch(ORCH_BASE + '/api/free-runner/run-now' + (task.trim() ? '?task=' + encodeURIComponent(task.trim()) : ''), { method: 'POST' });
+        const j = await r.json();
+        alert(r.ok ? JSON.stringify(j, null, 2) : 'Error: ' + j.error);
+      } catch (e) { showError('Run now failed: ' + e.message); }
+      loadDecisions();
+    };
+    wrap.appendChild(btn);
+  }
+
   document.getElementById('show-done').addEventListener('change', load);
   load();
   setInterval(load, 15000);  // auto-refresh every 15s
@@ -529,12 +629,13 @@
       // Ollama runs local models that can't reliably drive tools (they narrate
       // tool calls as text that never executes) — flag it as chat-only so it's
       // not mistaken for a real agent runner.
-      const labelFor = (k) => k === 'ollama' ? `${k} (chat-only — unreliable tools)` : k;
+      const labelFor = (k) => k === 'ollama' ? `${k} (chat-only — unreliable tools)`
+        : k === 'openrouter' ? `${k} (free models only — $0)` : k;
       pSel.innerHTML = entries.map(([k, v]) =>
         `<option value="${k}"${v.configured ? '' : ' disabled'}>${v.configured ? labelFor(k) : k + ' (not configured)'}</option>`).join('');
       // Prefer a provider with real tool-calling — claude-code (CC Pro) first,
       // then the API providers; fall back to Ollama only if nothing else is set.
-      const order = ['claude-code', 'anthropic', 'openai', 'gemini', 'ollama'];
+      const order = ['claude-code', 'anthropic', 'openai', 'gemini', 'openrouter', 'ollama'];
       const preferred = order.find(k => provs[k] && provs[k].configured)
         || (entries.find(([, v]) => v.configured) || entries[0])[0];
       pSel.value = preferred;

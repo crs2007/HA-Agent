@@ -40,7 +40,7 @@ We are **already a hand-built harness with 5 of the 6 parts** — we just run th
 | Second agent checks | Reviewer (Quinn-HA) is separate from Developer (Dev) | ✅ Strong |
 | State on disk | Tix board (MSSQL `TaskManager`) + dashboard `localhost:3001` | ✅ Strong |
 | Isolation | git worktrees available, not used systematically | ⚠️ Partial |
-| **A trigger** | everything is invoked manually by Sharon | ❌ **The gap** |
+| **A trigger** | mostly manual; the free-model runner (2026-12-10) is the first timer trigger | ⚠️ Partial |
 
 The PR-driven pipeline (Reviver → Developer → Reviewer → Sharon merges) **is a loop** —
 it's just human-paced. Adding triggers is the main thing the article asks of us.
@@ -142,6 +142,30 @@ The textbook "PR babysitter / CI health" loop. See `_bmad/bmm/agents/ha-reviver.
 - **Stop-and-report:** never auto-merge, never edit live config; hand off to the
   human-paced Developer → Reviewer → Sharon path.
 - **Budget:** read-only audit + PR creation only.
+
+### Free-model task runner (read + propose, timer) — first real trigger
+`services/ha-agent-orchestrator/free-runner.js`, started by the orchestrator when `FREE_RUNNER=1`
+(every `FREE_RUNNER_INTERVAL_MIN`, default 15). Manual: `POST :3002/api/free-runner/run-now?task=T123`;
+status: `GET :3002/api/free-runner/status`.
+- **Trigger:** timer inside the orchestrator; one task per tick.
+- **Picks:** `open` tasks in the allow-listed categories (or `[free-ok]`), not critical, not
+  `[free-skip]`, not blocked/due in the future, no solution yet, no pending decision, no GAVE UP.
+- **Models:** OpenRouter `:free` models only, chosen per task profile (`openrouter-models.js`:
+  reasoning / code / long-code / fast / vision, plus our own success track record). Free-only is
+  enforced at call time for the primary and every fallback (`assertFreeModels`: `:free` id AND
+  price 0 in the live catalog) — the account has credits, so this guard is what keeps spend at $0.
+- **Action:** the task's agent persona runs READ-ONLY (ha-mcp read tools minus camera/logs, plus
+  board read). Output = a proposal saved as a solution (`proposed`), task → `planned`, and a
+  `HANDOFF → ha-reviewer: [risk:x]` note. Applying it stays a human/Reviewer step.
+- **Decisions:** the model may call `request_decision` → `POST /api/x/decision/:id` → HA push with
+  answer buttons; the answer reopens the task and the runner resumes with it.
+- **Budget:** `max_tasks_per_day` 15, `max_turns` 15, 3 models per task, `max_claims` 2, stop when
+  fewer than 15 free requests remain today (1000/day quota). Override in the optional
+  `free-runner.config.json`; state in `data/` (gitignored).
+- **Evidence of done:** the proposal must have called ≥1 read tool and contain `## Proposed change`;
+  otherwise the next model tries, then GAVE UP.
+- ⚠️ **Privacy:** free endpoints may log or train on prompts. Task text and HA read results go to
+  third parties — keep secrets out of task descriptions; camera images and raw logs are never sent.
 
 ## How to add a new loop
 

@@ -105,6 +105,8 @@ human-paced. Define loopable tasks as a contract: **end state · evidence (live 
 constraints · budget**. Cost is iterations, not tokens. Don't loop one-shot/exploratory/
 uncheckable work. ⛔ Any loop that could edit HA config MUST pull live state first and route
 the edit through the human-review (draft PR) gate — never edit live config unattended.
+First trigger: the orchestrator's **free-model runner** (`FREE_RUNNER=1`) works eligible board
+tasks read-only with OpenRouter `:free` models ($0) and posts proposals for review.
 Full details: `_bmad/bmm/knowledge/loop-engineering.md`.
 
 **Context & cost discipline:** every model call re-reads the whole conversation, so cost is

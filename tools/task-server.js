@@ -480,6 +480,157 @@ app.post('/api/tasks/:id/block', async (req, res) => {
   }
 });
 
+// ============================================================================
+// Decisions — an agent (e.g. the free-model runner) needs Sharon to choose.
+//   POST /api/x/decision/:id         { question, options:[{key?,label,detail?}], recommended, context?, days? }
+//   POST /api/x/decision/:id/answer  { key } | { text }   (+ by?: 'ha'|'console'|'api')
+//   GET  /api/x/decision/:id         → { pending, history:[{asked, answer}] }
+//   GET  /api/x/decisions            → open questions across the board
+// Stored as machine-readable lines in notes (no schema change):
+//   [DECISION NEEDED] {json}   /   [DECISION ANSWERED] {json}
+// Asking also blocks the task (due date = re-check date) and pushes an
+// actionable notification to the HA webhook; answering unblocks it and sets
+// status open so the runner resumes with the answer.
+// ============================================================================
+const DECISION_ASK = '[DECISION NEEDED] ';
+const DECISION_ANS = '[DECISION ANSWERED] ';
+
+function decisionHistory(notes) {
+  const out = [];
+  for (const line of String(notes || '').split(/\r?\n/)) {
+    const ask = line.startsWith(DECISION_ASK), ans = line.startsWith(DECISION_ANS);
+    if (!ask && !ans) continue;
+    let j; try { j = JSON.parse(line.slice((ask ? DECISION_ASK : DECISION_ANS).length)); } catch { continue; }
+    if (ask) out.push({ asked: j, answer: null });
+    else if (out.length && !out[out.length - 1].answer) out[out.length - 1].answer = j;
+  }
+  return out;
+}
+const pendingDecision = notes => {
+  const h = decisionHistory(notes);
+  return h.length && !h[h.length - 1].answer ? h[h.length - 1].asked : null;
+};
+
+async function getTaskRow(db, id) {
+  const r = await db.request().input('id', sql.VarChar(8), id).execute('dbo.usp_Task_GetById');
+  return r.recordset[0] || null;
+}
+
+async function notifyDecision(task, d) {
+  const url = process.env.TASK_NOTIFY_WEBHOOK_URL;
+  if (!url) return false;
+  const opt = d.options.map(o => `${o.key === d.recommended ? '⭐ ' : ''}${o.key}) ${o.label}`).join('\n');
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'decision',
+        // title/message keep the existing notification automation working as-is.
+        title: `Task board: decision needed — ${task.id}`,
+        message: `${task.title}\n${d.question}\n${opt}`,
+        task_id: task.id, task_title: task.title,
+        question: d.question, options: d.options, recommended: d.recommended,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    return res.ok;
+  } catch (e) { console.error('Decision notify:', e.message); return false; }
+}
+
+app.post('/api/x/decision/:id', async (req, res) => {
+  const b = req.body || {};
+  const question = String(b.question || '').trim();
+  if (!question) return res.status(400).json({ error: 'question is required' });
+  if (!Array.isArray(b.options) || b.options.length < 2 || b.options.length > 4)
+    return res.status(400).json({ error: 'options must be an array of 2-4 items' });
+  const options = b.options.map((o, i) => ({
+    key: String(o.key || 'ABCD'[i]).trim().slice(0, 12),
+    label: String(o.label || '').trim().slice(0, 120),
+    detail: o.detail ? String(o.detail).trim().slice(0, 400) : undefined,
+  }));
+  if (options.some(o => !o.label)) return res.status(400).json({ error: 'every option needs a label' });
+  if (new Set(options.map(o => o.key)).size !== options.length) return res.status(400).json({ error: 'option keys must be unique' });
+  if (!options.some(o => o.key === b.recommended)) return res.status(400).json({ error: 'recommended must be one of the option keys' });
+  const days = b.days == null ? 3 : Number(b.days);
+  if (!Number.isInteger(days) || days < 1 || days > 60) return res.status(400).json({ error: 'days must be 1-60' });
+  try {
+    const db = await getPool();
+    const cur = await getTaskRow(db, req.params.id);
+    if (!cur) return res.status(404).json({ error: 'Not found' });
+    if (pendingDecision(cur.notes)) return res.status(409).json({ error: 'a decision is already pending on this task' });
+    const until = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+    const d = {
+      question, options, recommended: b.recommended,
+      context: b.context ? String(b.context).slice(0, 2000) : undefined,
+      by: b.by ? String(b.by).slice(0, 60) : undefined,
+      asked_at: new Date().toISOString(),
+    };
+    await db.request().input('task_id', sql.VarChar(8), req.params.id)
+      .input('due_date', sql.VarChar(10), until).execute('dbo.usp_TaskDue_Set');
+    const row = await appendNotes(db, req.params.id,
+      `[BLOCKED until ${until}] Waiting for Sharon's decision: ${question}\n${DECISION_ASK}${JSON.stringify(d)}`,
+      { status_id: STATUS_ID['in-progress'] });
+    const notified = await notifyDecision(rowToTask(row), d);
+    res.json({ task: rowToTask(row), decision: d, notified });
+  } catch (e) {
+    if (e.number === 50002) return res.status(404).json({ error: 'Not found' });
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/x/decision/:id/answer', async (req, res) => {
+  const b = req.body || {};
+  try {
+    const db = await getPool();
+    const cur = await getTaskRow(db, req.params.id);
+    if (!cur) return res.status(404).json({ error: 'Not found' });
+    const d = pendingDecision(cur.notes);
+    if (!d) return res.status(409).json({ error: 'no pending decision on this task' });
+    const opt = b.key != null ? d.options.find(o => o.key === String(b.key)) : null;
+    if (b.key != null && !opt) return res.status(400).json({ error: `key must be one of: ${d.options.map(o => o.key).join(', ')}` });
+    const text = b.text != null ? String(b.text).trim().slice(0, 2000) : '';
+    if (!opt && !text) return res.status(400).json({ error: 'send key (an option) or text (a free answer)' });
+    const a = {
+      key: opt ? opt.key : null, label: opt ? opt.label : null, text: text || undefined,
+      recommended: opt ? opt.key === d.recommended : false,
+      by: b.by ? String(b.by).slice(0, 20) : 'api', answered_at: new Date().toISOString(),
+    };
+    await db.request().input('task_id', sql.VarChar(8), req.params.id)
+      .input('due_date', sql.VarChar(10), null).execute('dbo.usp_TaskDue_Set');
+    const row = await appendNotes(db, req.params.id,
+      `Decision: ${opt ? `${opt.key}) ${opt.label}` : ''}${opt && text ? ' — ' : ''}${text}\n${DECISION_ANS}${JSON.stringify(a)}`,
+      { status_id: STATUS_ID.open });
+    res.json({ task: rowToTask(row), answer: a });
+  } catch (e) {
+    if (e.number === 50002) return res.status(404).json({ error: 'Not found' });
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/x/decision/:id', async (req, res) => {
+  try {
+    const cur = await getTaskRow(await getPool(), req.params.id);
+    if (!cur) return res.status(404).json({ error: 'Not found' });
+    const history = decisionHistory(cur.notes);
+    res.json({ task_id: req.params.id, pending: pendingDecision(cur.notes), history });
+  } catch (e) {
+    if (e.number === 50002) return res.status(404).json({ error: 'Not found' });
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/x/decisions', async (req, res) => {
+  try {
+    const db = await getPool();
+    const r = await db.request().query(
+      "SELECT id, title, notes FROM dbo.Tasks WHERE notes LIKE N'%[[]DECISION NEEDED]%'");
+    res.json(r.recordset
+      .map(t => ({ task_id: t.id.trim(), title: t.title, decision: pendingDecision(t.notes) }))
+      .filter(t => t.decision));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // Appends text to a task's notes atomically: the row is locked (UPDLOCK) from
 // the read until usp_Task_Update commits, so concurrent appends never lose text.
 // `fields` are other usp_Task_Update inputs (already resolved, null = unchanged).

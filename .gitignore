@@ -11,6 +11,9 @@ _bmad/bmm/knowledge/inventory/raw/
 *.log
 tools/scheduled/logs/
 
+# Orchestrator runtime state (free-runner state, free-model stats)
+services/ha-agent-orchestrator/data/
+
 # Playwright MCP session artifacts (HA URLs, auth errors)
 .playwright-mcp/
 
