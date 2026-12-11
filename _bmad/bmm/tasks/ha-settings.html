@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Settings · HA Task Board</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚙️</text></svg>">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0f1117; --surface: #1a1d27; --surface2: #22263a; --border: #2e3350;
+    --text: #e2e8f0; --text-muted: #8892a4; --accent: #6366f1; --accent-hover: #818cf8;
+    --ok: #22c55e; --warn: #eab308; --crit: #ef4444;
+  }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: var(--bg);
+         color: var(--text); min-height: 100vh; font-size: 14px; }
+  .header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 16px 24px;
+            display: flex; align-items: center; gap: 16px; position: sticky; top: 0; z-index: 100; }
+  .header h1 { font-size: 18px; font-weight: 700; display: flex; gap: 8px; align-items: center; }
+  .spacer { flex: 1; }
+  .muted { color: var(--text-muted); }
+  .mono { font-family: 'Consolas','Monaco',monospace; font-size: 12px; }
+  main { max-width: 880px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 28px; }
+  section h2 { font-size: 15px; font-weight: 700; margin-bottom: 4px; }
+  section > p { color: var(--text-muted); font-size: 13px; margin-bottom: 12px; }
+  .list { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+  .row { display: flex; align-items: flex-start; gap: 16px; padding: 14px 16px; }
+  .row + .row { border-top: 1px solid var(--border); }
+  .row .body { flex: 1; min-width: 0; }
+  .row .title { font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .row .desc { color: var(--text-muted); font-size: 13px; margin-top: 3px; line-height: 1.45; }
+  .row .extra { margin-top: 8px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+  .row .err { color: var(--crit); font-size: 12px; margin-top: 6px; }
+  .badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--surface2); color: var(--text-muted); }
+  .badge.on { background: rgba(34,197,94,.15); color: var(--ok); }
+  .badge.warn { background: rgba(234,179,8,.15); color: var(--warn); }
+  /* switch */
+  .sw { position: relative; flex: 0 0 auto; width: 44px; height: 24px; border-radius: 99px; border: 0; cursor: pointer;
+        background: var(--border); transition: background .15s; margin-top: 2px; }
+  .sw::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+               background: #fff; transition: transform .15s; }
+  .sw[aria-checked="true"] { background: var(--accent); }
+  .sw[aria-checked="true"]::after { transform: translateX(20px); }
+  .sw:disabled { opacity: .45; cursor: not-allowed; }
+  .sw:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 2px; }
+  .sw.ro { cursor: default; }
+  input[type=number] { width: 72px; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+                       border-radius: 6px; padding: 4px 8px; font: inherit; }
+  .btn { background: var(--surface2); color: var(--text); border: 1px solid var(--border); border-radius: 6px;
+         padding: 4px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  .btn:hover { border-color: var(--accent); }
+  .notice { background: var(--surface); border: 1px dashed var(--border); border-radius: 10px; padding: 14px 16px; color: var(--text-muted); }
+  .notice b { color: var(--warn); }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1><span aria-hidden="true">⚙️</span> Settings</h1>
+  <div class="spacer"></div>
+  <button class="btn" id="reload" type="button">↻ Refresh</button>
+</div>
+
+<main>
+  <section>
+    <h2>Agent features</h2>
+    <p>Run by the host orchestrator (:3002). Changes apply right away and survive a restart (saved in <span class="mono">services/ha-agent-orchestrator/data/features.json</span>, which overrides <span class="mono">.env</span>).</p>
+    <div id="features"><div class="notice">Loading…</div></div>
+  </section>
+
+  <section>
+    <h2>Scheduled jobs</h2>
+    <p>Windows Task Scheduler jobs named <span class="mono">HA_Agent *</span>. A disabled job keeps its schedule and stops firing until you turn it back on.</p>
+    <div id="scheduled"><div class="notice">Loading…</div></div>
+  </section>
+
+  <section>
+    <h2>Board server</h2>
+    <p>Set by the <span class="mono">ha-task-server</span> container's environment, so they are shown here but changed by redeploying.</p>
+    <div id="board"><div class="notice">Loading…</div></div>
+  </section>
+</main>
+
+<script>
+(function () {
+  'use strict';
+  // Host orchestrator: same scheme as the agent console (ha-agents.html).
+  var ORCH = location.protocol + '//' + location.hostname + ':3002';
+  var OFFLINE = '<div class="notice"><b>Orchestrator offline (:3002).</b> Start it on the host: <span class="mono">cd services/ha-agent-orchestrator &amp;&amp; npm start</span></div>';
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function when(iso) { if (!iso) return '—'; var d = new Date(iso); return isNaN(d) ? '—' : d.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }); }
+
+  function getJSON(url) { return fetch(url).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }); }
+  function postJSON(url, body) {
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status); return j; }); });
+  }
+
+  function switchBtn(id, on, label, opts) {
+    opts = opts || {};
+    return '<button type="button" class="sw' + (opts.ro ? ' ro' : '') + '" role="switch" id="' + id + '" aria-checked="' + !!on + '" aria-label="' + esc(label) + '"' +
+      (opts.disabled || opts.ro ? ' disabled' : '') + '></button>';
+  }
+
+  // ── Agent features ─────────────────────────────────────────────────────────
+  function renderFeatures(data) {
+    var el = document.getElementById('features');
+    if (!data) { el.innerHTML = OFFLINE; return; }
+    el.innerHTML = '<div class="list">' + data.features.map(function (f) {
+      var badges = '';
+      if (f.key === 'free_runner') badges = f.running ? '<span class="badge on">running</span>' : (f.enabled ? '<span class="badge warn">not running</span>' : '');
+      if (f.blocked) badges += '<span class="badge warn">' + esc(f.blocked) + '</span>';
+      var settings = (f.settings || []).map(function (s) {
+        return '<label for="set-' + f.key + '-' + s.key + '">' + esc(s.label) + '</label>' +
+          '<input type="number" id="set-' + f.key + '-' + s.key + '" min="' + s.min + '" max="' + s.max + '" value="' + s.value + '">' +
+          '<button type="button" class="btn" data-save="' + f.key + '" data-setting="' + s.key + '">Save</button>';
+      }).join('');
+      return '<div class="row"><div class="body">' +
+        '<div class="title">' + esc(f.label) + badges + '</div>' +
+        '<div class="desc">' + esc(f.description) + '</div>' +
+        (settings ? '<div class="extra">' + settings + '</div>' : '') +
+        '<div class="err" id="err-f-' + f.key + '" role="alert"></div>' +
+        '</div>' + switchBtn('sw-f-' + f.key, f.enabled, f.label, { disabled: !!f.blocked && !f.enabled }) + '</div>';
+    }).join('') + '</div>';
+
+    data.features.forEach(function (f) {
+      var sw = document.getElementById('sw-f-' + f.key);
+      sw.addEventListener('click', function () {
+        var next = sw.getAttribute('aria-checked') !== 'true';
+        sw.disabled = true;
+        document.getElementById('err-f-' + f.key).textContent = '';
+        postJSON(ORCH + '/api/features/' + f.key, { enabled: next })
+          .then(loadFeatures)
+          .catch(function (e) { document.getElementById('err-f-' + f.key).textContent = e.message; sw.disabled = false; });
+      });
+    });
+    el.querySelectorAll('[data-save]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var key = b.dataset.save, sk = b.dataset.setting;
+        var v = Number(document.getElementById('set-' + key + '-' + sk).value);
+        var body = { settings: {} }; body.settings[sk] = v;
+        b.disabled = true;
+        document.getElementById('err-f-' + key).textContent = '';
+        postJSON(ORCH + '/api/features/' + key, body)
+          .then(loadFeatures)
+          .catch(function (e) { document.getElementById('err-f-' + key).textContent = e.message; b.disabled = false; });
+      });
+    });
+  }
+  function loadFeatures() { return getJSON(ORCH + '/api/features').then(renderFeatures, function () { renderFeatures(null); }); }
+
+  // ── Scheduled jobs ─────────────────────────────────────────────────────────
+  function renderScheduled(data) {
+    var el = document.getElementById('scheduled');
+    if (!data) { el.innerHTML = OFFLINE; return; }
+    if (!data.tasks.length) { el.innerHTML = '<div class="notice">No <span class="mono">HA_Agent *</span> jobs are registered. Register them with the scripts in <span class="mono">tools/scheduled/</span>.</div>'; return; }
+    el.innerHTML = '<div class="list">' + data.tasks.map(function (t, i) {
+      var on = t.state !== 'Disabled';
+      var badge = t.state === 'Running' ? '<span class="badge on">running now</span>' : (on ? '' : '<span class="badge">disabled</span>');
+      return '<div class="row"><div class="body">' +
+        '<div class="title">' + esc(t.name.replace(/^HA_Agent\s*-\s*/, '')) + badge + '</div>' +
+        '<div class="desc">Next run: ' + (on ? when(t.nextRun) : '—') + ' · Last run: ' + when(t.lastRun) +
+        (t.lastRun ? ' (result ' + esc(t.lastResult) + ')' : '') + '</div>' +
+        '<div class="err" id="err-s-' + i + '" role="alert"></div>' +
+        '</div>' + switchBtn('sw-s-' + i, on, t.name) + '</div>';
+    }).join('') + '</div>';
+    data.tasks.forEach(function (t, i) {
+      var sw = document.getElementById('sw-s-' + i);
+      sw.addEventListener('click', function () {
+        var next = sw.getAttribute('aria-checked') !== 'true';
+        sw.disabled = true;
+        document.getElementById('err-s-' + i).textContent = '';
+        postJSON(ORCH + '/api/scheduled/tasks/enabled', { name: t.name, enabled: next })
+          .then(loadScheduled)
+          .catch(function (e) { document.getElementById('err-s-' + i).textContent = e.message; sw.disabled = false; });
+      });
+    });
+  }
+  function loadScheduled() { return getJSON(ORCH + '/api/scheduled/tasks').then(renderScheduled, function () { renderScheduled(null); }); }
+
+  // ── Board server (read-only) ───────────────────────────────────────────────
+  function loadBoard() {
+    var el = document.getElementById('board');
+    return getJSON('api/x/features').then(function (data) {
+      el.innerHTML = '<div class="list">' + data.features.map(function (f) {
+        return '<div class="row"><div class="body">' +
+          '<div class="title">' + esc(f.label) + '<span class="badge' + (f.enabled ? ' on">on' : '">off') + '</span></div>' +
+          '<div class="desc">' + esc(f.description) + '<br>' + esc(f.how) + '</div>' +
+          '</div>' + switchBtn('sw-b-' + f.key, f.enabled, f.label + ' (read-only)', { ro: true }) + '</div>';
+      }).join('') + '</div>';
+    }, function () { el.innerHTML = '<div class="notice">Could not read the board server\'s features.</div>'; });
+  }
+
+  function loadAll() { loadFeatures(); loadScheduled(); loadBoard(); }
+  document.getElementById('reload').addEventListener('click', loadAll);
+  loadAll();
+})();
+</script>
+<script src="sidenav.js"></script>
+<script src="footer.js"></script>
+</body>
+</html>

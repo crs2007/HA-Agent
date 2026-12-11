@@ -147,7 +147,7 @@ The textbook "PR babysitter / CI health" loop. See `_bmad/bmm/agents/ha-reviver.
 `services/ha-agent-orchestrator/free-runner.js`, started by the orchestrator when `FREE_RUNNER=1`
 (every `FREE_RUNNER_INTERVAL_MIN`, default 15). Manual: `POST :3002/api/free-runner/run-now?task=T123`;
 status: `GET :3002/api/free-runner/status`.
-- **Trigger:** timer inside the orchestrator; one task per tick.
+- **Trigger:** timer inside the orchestrator; one task per tick. On/off and interval: the board's Settings screen (`:3001/settings`).
 - **Picks:** `open` tasks in the allow-listed categories (or `[free-ok]`), not critical, not
   `[free-skip]`, not blocked/due in the future, no solution yet, no pending decision, no GAVE UP.
 - **Models:** OpenRouter `:free` models only, chosen per task profile (`openrouter-models.js`:

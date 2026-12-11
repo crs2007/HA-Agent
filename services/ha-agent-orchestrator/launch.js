@@ -22,4 +22,7 @@ if (!process.env.MSSQL_SERVER || !process.env.MSSQL_USER) {
   } catch { /* no .mcp.json — rely on .env / Windows auth */ }
 }
 
+// UI overrides from the board's Settings screen (data/features.json) win over .env.
+require('./features').apply();
+
 require('./server.js');

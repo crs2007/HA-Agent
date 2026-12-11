@@ -31,6 +31,7 @@ const {
 const db = require('./db');
 const { FreeRunner } = require('./free-runner');
 const { selectModels, keyStatus } = require('./openrouter-models');
+const features = require('./features');
 
 const PORT = process.env.ORCH_PORT || 3002;
 const SCHED_DIR = path.join(__dirname, '..', '..', 'tools', 'scheduled');
@@ -200,6 +201,63 @@ function listScheduledTasks() {
       });
   });
 }
+
+// Enable or disable one registered `HA_Agent *` scheduled task. The name must be
+// one Task Scheduler already lists; it reaches PowerShell through an env var, so
+// it is never spliced into the script text.
+function setScheduledTaskEnabled(name, enabled) {
+  return new Promise((resolve, reject) => {
+    const script = "$ErrorActionPreference='Stop';" +
+      (enabled ? 'Enable-ScheduledTask' : 'Disable-ScheduledTask') +
+      " -TaskName $env:HA_SCHED_TASK | Out-Null; (Get-ScheduledTask -TaskName $env:HA_SCHED_TASK).State.ToString()";
+    execFile(resolvePwsh(), ['-NoProfile', '-NonInteractive', '-Command', script],
+      { timeout: 15000, windowsHide: true, env: { ...process.env, HA_SCHED_TASK: name } },
+      (err, stdout, stderr) => err ? reject(new Error((stderr || err.message).trim().split('\n')[0])) : resolve(stdout.trim()));
+  });
+}
+
+app.post('/api/scheduled/tasks/enabled', async (req, res) => {
+  const { name, enabled } = req.body || {};
+  if (typeof enabled !== 'boolean') return res.status(400).json({ error: 'enabled must be true or false' });
+  if (process.platform !== 'win32') return res.status(501).json({ error: 'Task Scheduler is Windows-only' });
+  const known = (await listScheduledTasks()).map(t => t.name);
+  if (!known.includes(name)) return res.status(404).json({ error: `not a registered HA_Agent task: ${name}` });
+  try { res.json({ name, state: await setScheduledTaskEnabled(name, enabled) }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── Feature switches (features.js) — the board's Settings screen ─────────────
+app.get('/api/features', (req, res) => {
+  const list = features.list();
+  const fr = list.find(f => f.key === 'free_runner');
+  if (fr) {
+    fr.running = !!(freeRunner && freeRunner.timer);
+    if (!process.env.OPENROUTER_API_KEY) fr.blocked = 'OPENROUTER_API_KEY is not set in .env';
+  }
+  res.json({ features: list });
+});
+
+app.post('/api/features/:key', (req, res) => {
+  const key = req.params.key;
+  if (key === 'free_runner' && req.body?.enabled === true) {
+    if (!process.env.OPENROUTER_API_KEY) return res.status(400).json({ error: 'OPENROUTER_API_KEY is not set in .env' });
+    if (!mcpReady) return res.status(503).json({ error: 'MCP not ready yet — try again shortly' });
+  }
+  let f;
+  try { f = features.set(key, req.body || {}); }
+  catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+  if (key === 'free_runner') {
+    // (Re)start on enable or interval change; stop on disable.
+    if (freeRunner) freeRunner.stop();
+    if (f.enabled) {
+      freeRunner = freeRunner || new FreeRunner(mcp);
+      freeRunner.start(Number(process.env.FREE_RUNNER_INTERVAL_MIN) || 15);
+    }
+    f.running = !!(freeRunner && freeRunner.timer);
+  }
+  console.log(`[features] ${key} → ${f.enabled ? 'on' : 'off'}${f.settings.length ? ' ' + JSON.stringify(Object.fromEntries(f.settings.map(s => [s.key, s.value]))) : ''}`);
+  res.json(f);
+});
 
 app.get('/api/scheduled/tasks', async (req, res) => {
   const tasks = await listScheduledTasks();

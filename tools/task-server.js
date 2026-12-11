@@ -83,6 +83,8 @@ function parseAgentRoster() {
 }
 
 const EXTRAS_JS      = path.join(__dirname, '..', '_bmad', 'bmm', 'tasks', 'extras.js');
+const SIDENAV_JS     = path.join(__dirname, '..', '_bmad', 'bmm', 'tasks', 'sidenav.js');
+const SETTINGS_HTML  = path.join(__dirname, '..', '_bmad', 'bmm', 'tasks', 'ha-settings.html');
 
 // ── String → FK ID maps (mirror dbo._Severity / dbo._Status seed data) ──────
 const SEVERITY_ID = { low: 1, medium: 2, high: 3, critical: 4 };
@@ -223,6 +225,26 @@ app.get('/', (req, res) => res.sendFile(HTML_FILE));
 app.get('/footer.js', (req, res) => res.sendFile(FOOTER_JS));
 app.get('/extras.js', (req, res) => res.sendFile(EXTRAS_JS));
 app.get('/changelog', (req, res) => res.sendFile(CHANGELOG_HTML));
+
+// Shared side menu (every page) + the Settings screen (feature on/off switches).
+// The switches themselves live on the host orchestrator (:3002 /api/features);
+// this server only reports its own env-driven features, read-only.
+app.get('/sidenav.js', (req, res) => res.sendFile(SIDENAV_JS));
+app.get('/settings', (req, res) => res.sendFile(SETTINGS_HTML));
+app.get('/api/x/features', (req, res) => {
+  const e = process.env;
+  res.json({ features: [
+    { key: 'notifications', label: 'HA push notifications', enabled: !!e.TASK_NOTIFY_WEBHOOK_URL,
+      description: 'Status changes and decisions are posted to the HA webhook (phone pushes).',
+      how: 'Set TASK_NOTIFY_WEBHOOK_URL for the ha-task-server container, then redeploy.' },
+    { key: 'gitea_inbound', label: 'Gitea → board sync', enabled: !!e.GITEA_WEBHOOK_SECRET,
+      description: 'Gitea issues open, close and reopen board tasks.',
+      how: 'Set GITEA_WEBHOOK_SECRET for the container, then redeploy.' },
+    { key: 'gitea_outbound', label: 'Board → Gitea sync', enabled: !!(e.GITEA_URL && e.GITEA_TOKEN),
+      description: 'A task reaching done or dismissed closes its linked Gitea issue.',
+      how: 'Set GITEA_URL and GITEA_TOKEN for the container, then redeploy.' },
+  ] });
+});
 
 // GET /api/version — newest release (footer version + release date) + repo info.
 // Degrades cleanly (still returns repo) so the footer renders before the

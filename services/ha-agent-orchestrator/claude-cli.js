@@ -288,7 +288,8 @@ async function* runClaudeCodeOneShot({ model, system, prompt, tools = [], histor
 }
 
 // ── Warm pool (opt-in): reuse a streaming-input process across runs ───────────
-const WARM_ENABLED   = process.env.CLAUDE_CODE_WARM === '1';
+// Read per run so the Settings screen can switch it without a restart.
+const warmEnabled    = () => process.env.CLAUDE_CODE_WARM === '1';
 // Idle recycle keeps a warm process only ~2m past its last use, so distinct
 // batches (e.g. two eval runs minutes apart) each start on a fresh session while
 // a single batch's rapid-fire runs still reuse the same hot MCP connection.
@@ -547,7 +548,7 @@ process.on('SIGTERM', () => { shutdownWarmPool(); process.exit(0); });
 
 // ── Dispatcher ───────────────────────────────────────────────────────────────
 async function* runClaudeCode(opts) {
-  if (WARM_ENABLED) yield* runClaudeCodeWarm(opts);
+  if (warmEnabled()) yield* runClaudeCodeWarm(opts);
   else yield* runClaudeCodeOneShot(opts);
 }
 

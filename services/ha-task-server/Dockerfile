@@ -14,6 +14,8 @@ COPY _bmad/bmm/tasks/ha-agents.html    /app/_bmad/bmm/tasks/ha-agents.html
 COPY _bmad/bmm/tasks/ha-changelog.html /app/_bmad/bmm/tasks/ha-changelog.html
 COPY _bmad/bmm/tasks/footer.js         /app/_bmad/bmm/tasks/footer.js
 COPY _bmad/bmm/tasks/extras.js         /app/_bmad/bmm/tasks/extras.js
+COPY _bmad/bmm/tasks/sidenav.js        /app/_bmad/bmm/tasks/sidenav.js
+COPY _bmad/bmm/tasks/ha-settings.html  /app/_bmad/bmm/tasks/ha-settings.html
 COPY tools/task-extras.js              /app/tools/task-extras.js
 COPY tools/task-gitea.js               /app/tools/task-gitea.js
 COPY _bmad/bmm/config.yaml             /app/_bmad/bmm/config.yaml

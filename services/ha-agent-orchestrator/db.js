@@ -142,9 +142,10 @@ async function recordRun(r) {
 // slow down or fail a run. They swallow their own errors rather than making
 // each call site remember a try/catch, and they no-op when telemetry is off.
 //
-// TELEMETRY_ENABLED lets a host opt out entirely (e.g. a DB that hasn't had
+// ORCH_TELEMETRY=0 lets a host opt out entirely (e.g. a DB that hasn't had
 // schema 14 applied) without every call logging a failure.
-const TELEMETRY_ENABLED = process.env.ORCH_TELEMETRY !== '0';
+// Read per call so the Settings screen can switch it without a restart.
+const telemetryEnabled = () => process.env.ORCH_TELEMETRY !== '0';
 let telemetryWarned = false;
 
 function telemetryFailed(what, err) {
@@ -157,7 +158,7 @@ function telemetryFailed(what, err) {
 }
 
 function recordToolCall(c) {
-  if (!available || !TELEMETRY_ENABLED) return;
+  if (!available || !telemetryEnabled()) return;
   pool.request()
     .input('run_id',       sql.UniqueIdentifier, c.runId || null)
     .input('server',       sql.NVarChar(40),     c.server)
@@ -174,7 +175,7 @@ function recordToolCall(c) {
 }
 
 function recordServerStart(s) {
-  if (!available || !TELEMETRY_ENABLED) return;
+  if (!available || !telemetryEnabled()) return;
   pool.request()
     .input('server',           sql.NVarChar(40),  s.server)
     .input('ok',               sql.Bit,           s.ok ? 1 : 0)

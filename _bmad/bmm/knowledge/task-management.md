@@ -189,6 +189,8 @@ with `docker start ha-task-server`.
   - By hand: `docker compose -f services/ha-task-server/docker-compose.yml up -d --build`.
   - The host orchestrator on `:3002` (`node launch.js`) is **not** containerized — restart it separately for backend changes (`server.js`, `providers.js`, `agents.js`, `handoff.js`, `db.js`).
 - `tools/task-server.js` picks its DB driver by env: TCP `mssql` when `MSSQL_SERVER` is set (container), else named-pipe `msnodesqlv8` (Windows host).
+- **Pages and side menu:** `/` board, `/agents` console, `/settings`, `/changelog`. Each page loads `sidenav.js` (shared left menu with relative links, so it also works behind the HA ingress panel). New pages must be COPYed in the Dockerfile and include `sidenav.js` + `footer.js`.
+- **Settings screen (`/settings`):** on/off switches for host features, served by the orchestrator: `GET :3002/api/features`, `POST :3002/api/features/:key {enabled?, settings?}` (free_runner + `interval_min`, warm_pool, telemetry). The switches take effect without a restart and are saved in the gitignored `services/ha-agent-orchestrator/data/features.json`, which overrides `.env`. It also enables or disables the `HA_Agent *` scheduled jobs (`POST :3002/api/scheduled/tasks/enabled {name, enabled}`). The board container's own features (HA notifications, Gitea sync) are shown read-only via `GET /api/x/features`; they are changed through the container env and a redeploy.
 - The `mssql` MCP server (stdio, `HA_Task_DBAccess` login) still exists for the orchestrator's golden-task eval, but is **disabled for interactive sessions** — agents use the REST API only (see CLAUDE.md access rules).
 
 ## Board extensions (migrations 16 and 17, 2026-11-29)
