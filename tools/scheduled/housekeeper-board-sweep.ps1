@@ -74,8 +74,16 @@ if (-not $Force -and -not $DryRun -and (Test-Path $markerFile)) {
 # --- Preconditions: surface failures cleanly (don't hang) --------------------
 # This project's ha-mcp authenticates via a secret URL in .mcp.json (its env is
 # empty), so HASS_TOKEN is NOT required here — note it but don't block on it.
+# Task Scheduler sessions don't inherit the user env, so pick it up from the repo .env.
 if (-not $env:HASS_TOKEN) {
-    Log "Note: HASS_TOKEN not set; relying on .mcp.json MCP auth (ha-mcp uses a secret URL, not an env token)."
+    $envFile = Join-Path $repoRoot '.env'
+    if (Test-Path $envFile) {
+        $line = Get-Content $envFile | Where-Object { $_ -match '^\s*HASS_TOKEN\s*=' } | Select-Object -First 1
+        if ($line) { $env:HASS_TOKEN = ($line -replace '^\s*HASS_TOKEN\s*=\s*', '').Trim().Trim('"').Trim("'") }
+    }
+}
+if (-not $env:HASS_TOKEN) {
+    Log "Note: HASS_TOKEN not set (not in env or .env); relying on .mcp.json MCP auth (ha-mcp uses a secret URL, not an env token)."
 }
 # Resolve the claude CLI: PATH first, then known install locations. Task
 # Scheduler sessions often have a trimmed PATH that omits ~/.local/bin.

@@ -152,7 +152,7 @@ Agents don't call each other directly. Sharon orchestrates. The primary workflow
 - **Room automation:** Check room hold boolean before room-specific actions
 - **Automations:** Use `continue_on_error: true`, explicit `mode:`, native constructs first
 - **Entity references:** Prefer `entity_id` over `device_id` (except Z2M device triggers)
-- **Language:** Hebrew primary, English secondary
+- **Language:** Hebrew primary, English secondary — but automation & script names (`alias`) are **English only, no emoji, prefixed with the Area** (e.g. `Outdoor Hallway Doorbell TV Popup`), with the matching registry area
 
 See `_bmad/bmm/knowledge/` for full coding conventions, dashboard rules, and system overview.
 

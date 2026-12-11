@@ -15,7 +15,7 @@ A BMAD-METHOD project with specialized AI agents that manage Sharon's Home Assis
 - **Location:** Hod HaSharon, Israel | Timezone: Asia/Jerusalem
 - **Scale:** 121 automations, 104 scripts, 2,600+ entities, 14 areas
 - **HA Config Local:** `E:\GitHub\Home-Assistant_Config` (no GitHub mirror yet — the live HA instance is sole source of truth)
-- **Language:** Hebrew primary, English secondary
+- **Language:** Hebrew primary, English secondary — but automation & script names (`alias`) are **English only, no emoji, prefixed with the Area** (e.g. `Outdoor Hallway Doorbell TV Popup`), with the matching registry area
 
 ## ⛔ CRITICAL — Live-Instance-First Workflow (the #1 rule)
 

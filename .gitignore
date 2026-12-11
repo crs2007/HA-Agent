@@ -64,3 +64,8 @@ tools/_scratch/
 # Claude
 CLAUDE.md
 .claude/
+
+# Local-only: HA runtime logs, third-party vendor clone (own .git), backups
+logs/
+esphome/k518-krx3d-src/
+services/homer/*.bak

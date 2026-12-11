@@ -3,7 +3,7 @@
 Run through this checklist before finalizing any automation or script change.
 
 ## Required Fields
-- [ ] `alias:` set with descriptive name
+- [ ] `alias:` set with descriptive name — **English only** (no Hebrew/emoji), **prefixed with the Area** (e.g. `Outdoor Hallway Doorbell TV Popup`), and the entity's registry area matches (applies to scripts too)
 - [ ] `description:` included for complex automations
 - [ ] `mode:` explicitly set (restart for motion, queued for sequential, single for one-shot, parallel for independent)
 

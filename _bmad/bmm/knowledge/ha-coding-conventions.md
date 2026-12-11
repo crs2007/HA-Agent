@@ -19,8 +19,17 @@
 | One-shot events, notifications | `single` | Prevent duplicate execution |
 
 ### Required Fields
-- `alias` — descriptive name
+- `alias` — descriptive name (see Naming Rule below)
 - `description` — for complex automations
+
+### ⛔ Naming Rule — Automations & Scripts (mandatory)
+- **`alias` must be English only.** No Hebrew, no emoji. Hebrew belongs in user-facing *content*
+  (notification/TTS/popup text, dashboard labels) — never in the automation or script name.
+- **`alias` must start with the Area name**, e.g. `Outdoor Hallway Doorbell TV Popup`,
+  `Living Room Curtain Automation`, `Ofri Fan On`. House-wide items use `General`.
+- **Assign the same Area in the entity registry** (`ha_set_entity(..., area_id=...)`) — the name
+  prefix and the registry area must match.
+- Applies to scripts the same way. Reviewer rejects any new/changed automation or script that breaks this.
 - `mode` — always explicit
 - `continue_on_error: true` — on all non-critical action steps
 
@@ -51,6 +60,13 @@ Always use `| float(0)`, `| int(0)`, `| default(0)` fallbacks. Handle `unavailab
 - Lenny & Miley: `input_boolean.lennyroom_stopautomation`
 - Ofri: `input_boolean.ofriroom_stopautomation`
 - Parents: `input_boolean.parentsroom_stopautomation`
+
+## Notification Format (normalized 2026-12-02)
+- **Title:** specific subject with a leading severity emoji (🚨 critical · ⚠️ warning · ✅ recovery · ℹ️ info). Never a bare "Home Assistant".
+- **Language:** keep the alert's existing language (Hebrew or English); don't mix within one alert.
+- **`tag`** on every phone push that can repeat (so repeats replace, and ✅ recovery reuses the ⚠️ alert's tag). Add `priority: high` only for alerts that need action.
+- **Persistent twin:** when an automation sends both, use the same title (and message where practical) plus a `notification_id` so it replaces instead of stacking.
+- Quote titles containing `{{` or `: `. Exempt: Red Alert, Alarmo (safety-critical, tuned ttl/interruption-level).
 
 ## Notification Preference
 **Prefer `script.smart_announcement_universal_notifier`** over direct `tts.speak` calls. It handles presence, auto-volume, DND, priority, and multi-platform delivery.
