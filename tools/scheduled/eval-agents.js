@@ -94,6 +94,10 @@ async function runTask(t, defaults) {
   const hit = want.find(w => toolsCalled.includes(w));
   if (errorMsg) return { fail: true, reason: `error: ${errorMsg}`, toolsCalled, provider, model, coldStart };
   if (fabricated) return { fail: true, reason: 'fabricated tool-call (printed as text, not executed)', toolsCalled, provider, model, coldStart };
+  // A forbidden tool (e.g. mssql__* for board reads, which must go via the REST
+  // API) fails the task even if an expected tool was also called.
+  const banned = (t.forbidTools || []).filter(f => toolsCalled.some(c => c === f || (f.endsWith('*') && c.startsWith(f.slice(0, -1)))));
+  if (banned.length) return { fail: true, reason: `called forbidden tool(s): ${banned.join(', ')}`, toolsCalled, provider, model, coldStart };
   if (want.length && !hit) {
     return { fail: true, reason: `no expected tool called (wanted one of: ${want.join(', ')})`, toolsCalled, provider, model, coldStart };
   }
@@ -146,8 +150,10 @@ async function main() {
     await warmUp(haTask.agent);
   }
 
-  let pass = 0, fail = 0;
+  let pass = 0, fail = 0, skip = 0;
   for (const t of spec.tasks) {
+    // `skip`: a known-blocked task (the reason names the board task). Logged, not scored.
+    if (t.skip) { skip++; log(`SKIP ${t.name} — ${t.skip}`); continue; }
     process.stdout.write(`• ${t.name} (${t.agent}) … `);
     let r = await runTask(t, defaults);
     // Retry when the only reason it failed is a cold ha-mcp connection in the
@@ -160,11 +166,11 @@ async function main() {
       r = await runTask(t, defaults);
     }
     const tag = `${r.provider}${r.model ? '/' + r.model : ''}`;
-    if (r.fail) { fail++; log(`FAIL ${t.name} [${tag}] — ${r.reason}`); }
+    if (r.fail) { fail++; log(`FAIL ${t.name} [${tag}] — ${r.reason} (tools called: ${r.toolsCalled.join(', ') || 'none'})`); }
     else { pass++; log(`PASS ${t.name} [${tag}] — ${r.reason}`); }
   }
 
-  log(`\nResult: ${pass} passed, ${fail} failed, ${spec.tasks.length} total`);
+  log(`\nResult: ${pass} passed, ${fail} failed, ${skip} skipped, ${spec.tasks.length} total`);
   writeLog(lines);
   if (fail === 0) {
     try { fs.writeFileSync(path.join(LOG_DIR, 'eval-agents.last-success'), new Date().toISOString()); } catch { /* ignore */ }

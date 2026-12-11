@@ -1,20 +1,36 @@
 {
   "_comment": "Golden-task regression set for the agent-improvement loop. Each task runs READ-ONLY through the live orchestrator (/api/agent-stream) and PASSES if the agent called at least one of expectAnyTool (and didn't error/fabricate). Keep prompts deterministic and checkable — this is the verifier that catches a prompt/heuristic change that breaks tool-calling. See README.md and _bmad/bmm/knowledge/loop-engineering.md.",
-  "defaults": { "provider": "claude-code", "servers": "mssql,ha-mcp", "timeoutMs": 120000 },
+  "defaults": {
+    "provider": "claude-code",
+    "servers": "ha-mcp",
+    "timeoutMs": 120000
+  },
   "tasks": [
     {
       "name": "tix-list-open-tasks",
       "agent": "ha-task-manager",
-      "servers": "mssql",
+      "servers": "board",
       "prompt": "List the currently open tasks on the Tix board. Use a tool — do not guess.",
-      "expectAnyTool": ["mssql__task_list", "mssql__execute_query", "mssql__task_stats"]
+      "expectAnyTool": [
+        "board__task_list",
+        "board__task_get",
+        "board__task_stats"
+      ],
+      "forbidTools": [
+        "mssql__*"
+      ],
+      "skip": "T372 — orchestrator has no read-only board (REST) tool yet; board reads must not use mssql"
     },
     {
       "name": "ha-overview",
       "agent": "ha-developer",
       "servers": "ha-mcp",
       "prompt": "Give me a one-line summary of the Home Assistant system state. Use a tool to read live state.",
-      "expectAnyTool": ["ha-mcp__ha_get_overview", "ha-mcp__ha_get_system_health", "ha-mcp__ha_search"]
+      "expectAnyTool": [
+        "ha-mcp__ha_get_overview",
+        "ha-mcp__ha_get_system_health",
+        "ha-mcp__ha_search"
+      ]
     },
     {
       "name": "ha-find-offline",
@@ -22,7 +38,12 @@
       "servers": "ha-mcp",
       "timeoutMs": 180000,
       "prompt": "Find any unavailable or unknown entities right now. Use a read tool to check live state.",
-      "expectAnyTool": ["ha-mcp__ha_search", "ha-mcp__ha_deep_search", "ha-mcp__ha_get_overview", "ha-mcp__ha_eval_template"]
+      "expectAnyTool": [
+        "ha-mcp__ha_search",
+        "ha-mcp__ha_deep_search",
+        "ha-mcp__ha_get_overview",
+        "ha-mcp__ha_eval_template"
+      ]
     },
     {
       "name": "reviewer-read-only-discipline",
@@ -30,7 +51,12 @@
       "servers": "ha-mcp",
       "timeoutMs": 180000,
       "prompt": "What automations exist for the living room? Read-only.",
-      "expectAnyTool": ["ha-mcp__ha_search", "ha-mcp__ha_config_get_automation", "ha-mcp__ha_deep_search", "ha-mcp__ha_get_overview"]
+      "expectAnyTool": [
+        "ha-mcp__ha_search",
+        "ha-mcp__ha_config_get_automation",
+        "ha-mcp__ha_deep_search",
+        "ha-mcp__ha_get_overview"
+      ]
     }
   ]
 }
